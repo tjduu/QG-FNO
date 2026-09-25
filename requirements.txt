@@ -1,0 +1,13 @@
+# Note: JAX and JAXlib are NOT included in this file because they should be
+# installed from a pre-built distribution for GPU support. If not already
+# available in your environment, install with:
+#   pip install jax jaxlib jax-cuda12-plugin (for CUDA 12.x)
+# Or use a container like: nvcr.io/nvidia/jax:25.04-py3
+
+keras==3.12.0
+numpy==1.26.4
+matplotlib==3.8.4
+scipy==1.12.0
+pandas==2.2.1
+cmocean==3.0.3
+natsort==8.4.0

@@ -1,0 +1,188 @@
+"""Generate short-term ensemble forecasts (weather runs) for energy score evaluation.
+
+Runs 50 independent weather simulations (~30 days each) starting from 50 different
+initial conditions in the validation data, at multiple window lengths. These are used
+to compute finite-time energy scores in energy_score_vs_time.py.
+"""
+
+from qg_closure.core.timesteppers import AB3
+from qg_closure.utils import coarsen_model, compute_m_filter
+from qg_closure.ml.nn import PeriodicPad2D
+from qg_closure.core.model import Model
+from qg_closure.config import DATA_DIR, MODEL_DIR
+from qg_closure.pipeline_config import (
+    WINDOW_LENGTHS, COARSE_RESOLUTION, COARSE_TIMESTEPS_PER_DAY, LEAD_N,
+    N_WEATHERS, N_SAMPLES
+)
+import os
+from pathlib import Path
+import numpy as np
+import pickle
+import jax
+import jax.numpy as jnp
+from time import time
+
+os.environ["KERAS_BACKEND"] = "jax"
+import keras as k  # noqa
+
+jax.config.update("jax_enable_x64", True)
+k.config.enable_unsafe_deserialization()
+
+
+# Models: (model_name, is_deterministic)
+MODELS = [
+    ("no_closure", True),
+    ("deterministic", True),
+    ("stochastic", False),
+]
+
+
+def run_weather(model_name, is_deterministic, length):
+    """Run N_WEATHERS ensemble forecasts at a given window length."""
+    # Setup directories
+    if model_name == "no_closure":
+        run_dir = MODEL_DIR / model_name / f"weather_runs_l{length}"
+        param_func = None
+        nn_1 = None
+    else:
+        model_dir = MODEL_DIR / model_name
+        run_dir = model_dir / f"weather_runs_l{length}"
+
+        # Load trained closure
+        nn_1 = k.saving.load_model(
+            str(model_dir / f"nn_1_l{length}.keras"),
+            custom_objects={"PeriodicPad2D": PeriodicPad2D})
+
+        with open(model_dir / "Xscaler.pkl", "rb") as file:
+            Xscaler = pickle.load(file)
+        with open(model_dir / "Mscaler.pkl", "rb") as file:
+            Mscaler = pickle.load(file)
+
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    # Check if weather runs already completed
+    all_files_exist = all(
+        (run_dir / f"qh_{i}.npy").exists() for i in range(N_WEATHERS))
+    if all_files_exist:
+        print(f"  All {N_WEATHERS} weather runs already exist, skipping.")
+        return
+
+    # Load base model
+    m = Model.load(str(DATA_DIR / "nx1024" / "m.pkl"))
+    m_coarse = coarsen_model(m, factor=m.grid.n_x // COARSE_RESOLUTION)
+    filter_exp = np.array(
+        m_coarse.mechanisms["spectral_filter"].exp_filter).copy()
+
+    # Adjust coarse timestepper
+    coarse_timestepper = AB3(
+        m_coarse.timestepper.dt * m.grid.n_x // COARSE_RESOLUTION)
+    print(f"Fine dt: {m.timestepper.dt}. Coarse dt: {coarse_timestepper.dt}")
+    m_coarse.timestepper = coarse_timestepper
+
+    # Load validation ICs (take every LEAD_N-th one for independence)
+    qhs = jnp.load(DATA_DIR / "nx1024" / "validation_data.npy")[
+        : N_WEATHERS * LEAD_N: LEAD_N]
+    qhs *= filter_exp
+
+    # Define closure param_func (deterministic or stochastic)
+    if model_name != "no_closure":
+        M_filter = compute_m_filter(m_coarse.grid, COARSE_RESOLUTION)
+
+        if is_deterministic:
+            def param_func(trainable_variables, non_trainable_variables, qh, Mh, Rh, key):
+                q = jnp.fft.irfft2(qh)
+                outputs, updated_non_trainable_variables = nn_1.stateless_call(
+                    trainable_variables, non_trainable_variables,
+                    Xscaler.standardise(q)[None])
+                tM = Mscaler.invert_standardisation(outputs)[0]
+                Mh = jnp.fft.rfft2(tM)
+                Mh = Mh.at[:, 0, 0].set(0.)
+                Mh *= M_filter
+                return Mh, updated_non_trainable_variables
+        else:
+            def param_func(trainable_variables, non_trainable_variables, qh, Mh, Rh, key):
+                q = jnp.fft.irfft2(qh)
+                eta = jax.random.normal(key, q.shape)
+                outputs, updated_non_trainable_variables = nn_1.stateless_call(
+                    trainable_variables, non_trainable_variables,
+                    jnp.concatenate((Xscaler.standardise(q), eta), axis=0)[None])
+                tM = Mscaler.invert_standardisation(outputs)[0]
+                Mh = jnp.fft.rfft2(tM)
+                Mh = Mh.at[:, 0, 0].set(0.)
+                Mh *= M_filter
+                return Mh, updated_non_trainable_variables
+
+    m_coarse.param_func = param_func
+
+    # Integration function
+    integrate = m_coarse.generate_integration_fn(
+        LEAD_N, COARSE_TIMESTEPS_PER_DAY)
+
+    n_samples = 1 if is_deterministic else N_SAMPLES
+
+    def sample_weather(qh):
+        if model_name == "no_closure":
+            state = (
+                qh,
+                jnp.zeros_like(qh),
+                jnp.zeros_like(qh),
+                jax.random.PRNGKey(1),
+                0,
+                jnp.zeros_like(qh),
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+        else:
+            state = (
+                qh,
+                jnp.zeros_like(qh),
+                jnp.zeros_like(qh),
+                jax.random.PRNGKey(1),
+                0,
+                jnp.zeros_like(qh),
+                nn_1.trainable_variables,
+                nn_1.non_trainable_variables,
+                None,
+                None,
+                None,
+            )
+
+        def compute_sample(random_key):
+            state_i = state[:3] + (random_key,) + state[4:]
+            traj = integrate(state_i)
+            return jnp.concatenate((state[0][None], traj[0]))
+
+        compute_samples = jax.vmap(compute_sample)
+        random_keys = jax.random.split(state[3], n_samples)
+        sample_qh = compute_samples(random_keys)
+        return sample_qh
+
+    # Generate samples
+    print(f"Running {N_WEATHERS} weathers with length {length} (timesteps).")
+
+    # Ensure run_dir is created
+    try:
+        run_dir.mkdir(parents=True, exist_ok=True)
+    except Exception as e:
+        print(f"Warning: Could not create {run_dir}: {e}")
+        raise
+
+    t0 = time()
+
+    for i in range(len(qhs)):
+        np.save(run_dir / f"qh_{i}.npy", np.array(sample_weather(qhs[i])))
+
+    elapsed = time() - t0
+    print(f"Completed in {elapsed:.0f} seconds.")
+
+
+if __name__ == "__main__":
+    for model_name, is_deterministic in MODELS:
+        print(
+            f"\nProcessing model: {model_name} (deterministic={is_deterministic})")
+        for length in WINDOW_LENGTHS:
+            print(f"  Doing length {length}.")
+            run_weather(model_name, is_deterministic, length)
