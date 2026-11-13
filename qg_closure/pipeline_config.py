@@ -3,17 +3,36 @@
 Centralizes duplicated parameters across evaluation scripts to ensure consistency.
 """
 
+import os
+
 import numpy as np
+
+
+def _env_int(name, default):
+    value = int(os.environ.get(name, default))
+    if value <= 0:
+        raise ValueError(f"{name} must be a positive integer")
+    return value
+
+
+def _env_int_array(name, default):
+    value = os.environ.get(name)
+    if value is None:
+        return np.asarray(default, dtype=int)
+    values = [int(item.strip()) for item in value.split(",") if item.strip()]
+    if not values or any(item <= 0 for item in values):
+        raise ValueError(f"{name} must contain positive comma-separated integers")
+    return np.asarray(values, dtype=int)
 
 # ============================================================================
 # Window Length Configuration
 # ============================================================================
-WINDOW_LENGTHS = np.concatenate((
-    np.array([1]),  # 2 hours
-    np.array([1, 2, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52,
-              56, 60, 64, 68, 72, 76, 78, 82, 86, 90, 92, 96, 100]) * 12  # 1-100 days
-))
-"""Window lengths: [1, 12, 24, ..., 1200] coarse timesteps = [2 hrs, 1, 2, ..., 100 days]"""
+WINDOW_LENGTHS = _env_int_array(
+    "QG_WINDOW_LENGTHS", [1, 12, 24, 48, 96, 144, 216, 288, 360]
+)
+"""Weather-focused curriculum: 2 hours, then 1, 2, 4, 8, 12, 18, 24,
+and 30 days.  The maximum training horizon now matches weather evaluation.
+"""
 
 # ============================================================================
 # Grid and Coarsening Configuration
@@ -47,8 +66,13 @@ COARSE_DT_SECONDS = 24 * 60 * 60 // COARSE_TIMESTEPS_PER_DAY
 DAYS_PER_YEAR = 365
 """Days per calendar year (for computing run lengths)"""
 
-LEAD_N = 30 * 12
+LEAD_N = _env_int("QG_WEATHER_LEAD_STEPS", 30 * 12)
 """Lead time for weather runs: 30 days (360 coarse timesteps)"""
+if LEAD_N % COARSE_TIMESTEPS_PER_DAY != 0:
+    raise ValueError(
+        "QG_WEATHER_LEAD_STEPS must be divisible by "
+        f"COARSE_TIMESTEPS_PER_DAY={COARSE_TIMESTEPS_PER_DAY}"
+    )
 
 DATA_DURATION_YEARS = 100
 """Duration of training and validation data generation in years"""
@@ -59,10 +83,10 @@ LONG_RUN_SAMPLE_INTERVAL = 30 * 12
 LONG_RUN_YEARS = 100
 """Duration of long validation runs in years"""
 
-N_WEATHERS = 50
+N_WEATHERS = _env_int("QG_N_WEATHERS", 50)
 """Number of independent weather simulations per closure/length"""
 
-N_SAMPLES = 20
+N_SAMPLES = _env_int("QG_N_SAMPLES", 20)
 """Number of ensemble members per weather run (for stochastic closures)"""
 
 RANDOM_SEED = 1

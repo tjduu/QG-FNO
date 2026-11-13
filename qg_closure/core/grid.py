@@ -1,7 +1,6 @@
-from jax import jit
 import jax
 from jax.tree_util import register_pytree_node_class
-jax.config.update("jax_enable_x64", True)
+from qg_closure.precision import REAL_DTYPE
 jnp = jax.numpy
 
 
@@ -31,18 +30,18 @@ class Grid:
         mesh.
         """
         self.x, self.y = jnp.meshgrid(
-            self.L_x * jnp.arange(0.5, self.n_x, dtype="float64") / self.n_x,
-            self.L_y * jnp.arange(0.5, self.n_y, dtype="float64") / self.n_y)
+            self.L_x * jnp.arange(0.5, self.n_x, dtype=REAL_DTYPE) / self.n_x,
+            self.L_y * jnp.arange(0.5, self.n_y, dtype=REAL_DTYPE) / self.n_y)
         self.dx = self.L_x / self.n_x
         self.dy = self.L_y / self.n_y
         self.dk_x = 2 * jnp.pi / self.L_x
         self.dk_y = 2 * jnp.pi / self.L_y
         self.n_kx = self.n_x // 2 + 1
         self.n_ky = self.n_y
-        self.kx = self.dk_x * jnp.arange(0., self.n_kx, dtype="float64")
+        self.kx = self.dk_x * jnp.arange(0., self.n_kx, dtype=REAL_DTYPE)
         self.ky = self.dk_y * jnp.append(
-            jnp.arange(0., self.n_y / 2, dtype="float64"),
-            jnp.arange(-self.n_y / 2, 0., dtype="float64"))
+            jnp.arange(0., self.n_y / 2, dtype=REAL_DTYPE),
+            jnp.arange(-self.n_y / 2, 0., dtype=REAL_DTYPE))
         self.kx, self.ky = jnp.meshgrid(self.kx, self.ky)
         self.ikx = 1j * self.kx
         self.iky = 1j * self.ky
@@ -78,13 +77,11 @@ class Grid:
         B = B.at[1, 1].set(-self.wv2 - self.F_2)
         self.B = B
 
-    @jit
     def _ph_from_qh(self, qh):
         """Compute ph from qh.
         """
         return jnp.einsum('ijkl,jkl->ikl', self.A, qh)
 
-    @jit
     def _qh_from_ph(self, ph):
         """Compute qh from ph.
         """

@@ -3,7 +3,6 @@ Timestepping schemes to serve as attributes of a `Model` instance.
 """
 
 import jax
-from jax import jit
 # from functools import partial
 from jax.tree_util import register_pytree_node_class
 jnp = jax.numpy
@@ -17,7 +16,6 @@ class AB3():
     def __init__(self, dt):
         self.dt = dt
 
-    @jit
     def step(self, qh, rhs, rhs_m1, rhs_m2, tn):
         a = jax.lax.select(
             tn == 0, jnp.array((1.0, 0, 0)),
@@ -43,7 +41,6 @@ class Euler():
     def __init__(self, dt):
         self.dt = dt
 
-    @jit
     def _euler_step(self, qh, rhs):
         """One step of forward Euler.
         """

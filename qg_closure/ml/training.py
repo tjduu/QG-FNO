@@ -2,14 +2,17 @@
 """
 
 from qg_closure.analysis.scores import online_energy_score, online_l2
+from qg_closure.precision import (
+    NP_COMPLEX_DTYPE,
+    configure_keras_precision,
+)
 import jax
 import os
 import pickle
 import numpy as np
-jax.config.update("jax_enable_x64", True)
 os.environ["KERAS_BACKEND"] = "jax"
 import keras as k  # noqa
-k.backend.set_floatx("float64")
+configure_keras_precision(k)
 jnp = jax.numpy
 
 
@@ -29,9 +32,17 @@ def train(nn_1, nn_2, length, m_coarse, data_dir, model_dir,
         aux_trainable_variables = []
         aux_non_trainable_variables = []
 
-    X = np.load(data_dir / data_file)
+    X = np.load(data_dir / data_file).astype(NP_COMPLEX_DTYPE, copy=False)
+    max_data_snapshots = int(os.environ.get("QG_MAX_DATA_SNAPSHOTS", "0"))
+    if max_data_snapshots > 0:
+        X = X[:max_data_snapshots]
     X = X[::subsample]
     X = X[:X.shape[0] // (length + 1) * (length + 1)]
+    if X.shape[0] == 0:
+        raise ValueError(
+            f"Not enough snapshots for window length {length}; "
+            "increase QG_MAX_DATA_SNAPSHOTS"
+        )
     X = X.reshape((-1, length + 1) + X.shape[-3:])
 
     if filter is not None:
@@ -113,7 +124,6 @@ def train(nn_1, nn_2, length, m_coarse, data_dir, model_dir,
             aux_non_trainable_variables)
 
     if loss_fn == 'energy':
-        @jax.checkpoint
         def online_loss(X, key, trainable_variables, non_trainable_variables,
                         aux_trainable_variables, aux_non_trainable_variables):
             pred_X, non_trainable_variables, aux_non_trainable_variables = samples(  # noqa
@@ -124,7 +134,6 @@ def train(nn_1, nn_2, length, m_coarse, data_dir, model_dir,
             return (online_energy_score(X_real[:, 1:], pred_X_real).mean(),
                     non_trainable_variables, aux_non_trainable_variables)
     elif loss_fn == 'l2':
-        @jax.checkpoint
         def online_loss(X, key, trainable_variables, non_trainable_variables,
                         aux_trainable_variables, aux_non_trainable_variables):
             pred_X, non_trainable_variables, aux_non_trainable_variables = samples(  # noqa
@@ -138,9 +147,17 @@ def train(nn_1, nn_2, length, m_coarse, data_dir, model_dir,
         raise ValueError("Loss function not recognised.")
 
     steps_per_epoch = train_dataset.cardinality().numpy() // skip
+    max_train_batches = int(os.environ.get("QG_MAX_TRAIN_BATCHES", "0"))
+    if max_train_batches > 0:
+        steps_per_epoch = min(steps_per_epoch, max_train_batches)
+    if steps_per_epoch < 1:
+        raise ValueError(
+            "Training dataset has no complete batches; increase "
+            "QG_MAX_DATA_SNAPSHOTS or reduce the window length"
+        )
     print(f"Steps in epoch: {steps_per_epoch}")
     if steps_per_epoch < 10:
-        print("Stupidly small number of data.")
+        print("Warning: fewer than 10 training batches in this phase.")
 
     learning_rate_schedule = k.optimizers.schedules.CosineDecay(
         initial_learning_rate=1e-5,
@@ -231,33 +248,46 @@ def train(nn_1, nn_2, length, m_coarse, data_dir, model_dir,
     epoch_loss = []
     batch_test_loss = []
     epoch_test_loss = []
+    log_every = max(1, int(os.environ.get("QG_LOG_EVERY", "50")))
 
     for epoch in range(epochs):
         train_dataset = train_dataset.shuffle(
             buffer_size=train_dataset.cardinality())
-        train_dataset_sub = train_dataset.take(
-            train_dataset.cardinality() // skip)
+        train_dataset_sub = train_dataset.take(steps_per_epoch)
         for step, data in enumerate(train_dataset_sub):
             _, key_train = jax.random.split(key_train)
-            data = data[0].numpy()
+            data = np.asarray(data[0], dtype=NP_COMPLEX_DTYPE)
             loss, state = train_step(state, data, key_train)
             batch_loss.append(loss)
-            nn_1.set_weights(organise_variables(
-                state[0], state[1]))
-            if nn_2 is not None:
-                nn_2.set_weights(organise_variables(
-                    state[-2], state[-1]))
-            print(f"Training loss at step {step} of epoch {epoch}: "
-                  + f"{float(loss):.6f}")
-        print(f"Training loss at end of epoch {epoch}: {float(loss):.6f}")
+            if step % log_every == 0:
+                print(f"Training loss at step {step} of epoch {epoch}: "
+                      + f"{float(jax.device_get(loss)):.6f}")
+
+        # Keep functional parameters on the accelerator throughout the epoch.
+        # Synchronize Keras objects only when a checkpoint will be saved.
+        nn_1.set_weights(jax.device_get(organise_variables(
+            state[0], state[1])))
+        if nn_2 is not None:
+            nn_2.set_weights(jax.device_get(organise_variables(
+                state[-2], state[-1])))
+        epoch_loss_value = float(jax.device_get(loss))
+        print(f"Training loss at end of epoch {epoch}: {epoch_loss_value:.6f}")
         epoch_loss.append(loss)
 
-        test_dataset_sub = test_dataset.take(
-            test_dataset.cardinality() // skip)
+        test_steps = test_dataset.cardinality().numpy() // skip
+        max_test_batches = int(os.environ.get("QG_MAX_TEST_BATCHES", "0"))
+        if max_test_batches > 0:
+            test_steps = min(test_steps, max_test_batches)
+        if test_steps < 1:
+            raise ValueError(
+                "Validation dataset has no complete batches; increase "
+                "QG_MAX_DATA_SNAPSHOTS"
+            )
+        test_dataset_sub = test_dataset.take(test_steps)
         test_losses_in_current_epoch = []
         for step, data in enumerate(test_dataset_sub):
             _, key_train, key_test = jax.random.split(key_train, 3)
-            data = data[0].numpy()
+            data = np.asarray(data[0], dtype=NP_COMPLEX_DTYPE)
             test_loss = eval_step(state, data, key_test)
             test_losses_in_current_epoch.append(test_loss)
             batch_test_loss.append(test_loss)

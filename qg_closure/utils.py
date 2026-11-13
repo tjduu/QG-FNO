@@ -3,6 +3,7 @@ import copy
 from qg_closure.core.model import Model
 from qg_closure.core.mechanisms import SpectralFilter, QGDynamicsWithFourierSmoothing
 from qg_closure.analysis.diagnostics import spectral_variance
+from qg_closure.precision import COMPLEX_DTYPE
 import jax
 import numpy as np
 import os
@@ -66,7 +67,7 @@ def coarsen_field(m, field, factor=8):
     coarse_grid._construct_grids()
     filter = low_pass_spatial_filter(m.grid, coarse_grid)
     coarse_field = jnp.zeros((2, coarse_grid.n_ky, coarse_grid.n_kx),
-                             dtype='complex128')
+                             dtype=COMPLEX_DTYPE)
     coarse_field = coarse_field.at[0, :].set(
         field[0, filter].reshape(coarse_field[0].shape) / factor ** 2)
     coarse_field = coarse_field.at[1].set(
@@ -92,7 +93,7 @@ def JMcW(model, seed=1):
     KEaux = 0.5 * spectral_variance(model, model.grid.wv * Pi_hat)
     pik = (Pi_hat / jnp.sqrt(KEaux))
     zik = -model.grid.wv2 * pik
-    return zik.astype("complex128")
+    return zik.astype(COMPLEX_DTYPE)
 
 
 class Scaler:

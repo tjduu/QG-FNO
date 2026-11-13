@@ -16,9 +16,17 @@ from qg_closure.utils import Scaler_np, scaler_numpy_to_jax
 from qg_closure.utils import coarsen_model, compute_m_filter
 from qg_closure.ml.nn import JamesNet
 from qg_closure.ml.training import train
+from qg_closure.precision import (
+    ENABLE_X64,
+    MIXED_PRECISION,
+    NP_COMPLEX_DTYPE,
+    NP_REAL_DTYPE,
+    REAL_DTYPE,
+)
 from qg_closure.core.timesteppers import AB3
 import jax
 import copy
+import os
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
@@ -26,14 +34,13 @@ import pickle
 from time import time
 from pathlib import Path
 from qg_closure.core.model import Model
-jax.config.update("jax_enable_x64", True)
 jnp = jax.numpy
 plt.ioff()
 
 
 # Admin
 skip = 1
-loss_fn = 'energy'
+loss_fn = os.environ.get("QG_LOSS_FN", "energy")
 no_physics = False
 
 # Map loss function to closure model name and configuration
@@ -45,17 +52,25 @@ model_name = loss_fn_to_model[loss_fn]
 closure_config = CLOSURE_VARIANTS[model_name]
 mode = model_name
 is_deterministic = closure_config['is_deterministic']
-n_samples = 1 if is_deterministic else 4
+n_samples = 1 if is_deterministic else int(
+    os.environ.get("QG_TRAIN_SAMPLES", "4")
+)
+if not is_deterministic and n_samples < 2:
+    raise ValueError("QG_TRAIN_SAMPLES must be at least 2 for the energy score")
 # q (deterministic) or q, eta (stochastic)
 input_channels_1 = 2 if is_deterministic else 4
 
 print(f"Mode: {mode}, Model name: {model_name}")
 print(f"Training lengths (timesteps): {WINDOW_LENGTHS}")
+print(f"Precision: x64={ENABLE_X64}, mixed_bfloat16={MIXED_PRECISION}")
 
 
 data_dir = DATA_DIR / "nx1024"
 data_file = "training_data.npy"
-X = np.load(data_dir / data_file)
+X = np.load(data_dir / data_file).astype(NP_COMPLEX_DTYPE, copy=False)
+max_data_snapshots = int(os.environ.get("QG_MAX_DATA_SNAPSHOTS", "0"))
+if max_data_snapshots > 0:
+    X = X[:max_data_snapshots]
 model_dir = MODEL_DIR / model_name
 fig_dir = FIGURE_DIR / model_name
 if not Path(model_dir).exists():
@@ -99,10 +114,14 @@ X *= filter
 
 
 def irfft2_chunked(X, chunk=256):
-    irfft2 = np.zeros(X.shape[:-3] + X.shape[-3: -1] + (X.shape[-2], ))
+    irfft2 = np.zeros(
+        X.shape[:-3] + X.shape[-3: -1] + (X.shape[-2], ),
+        dtype=NP_REAL_DTYPE,
+    )
     for i in range(int(np.ceil(X.shape[0] / chunk))):
         irfft2[i * chunk: (i + 1) * chunk] = np.fft.irfft2(
-            X[i * chunk: (i + 1) * chunk])
+            X[i * chunk: (i + 1) * chunk]).astype(
+                NP_REAL_DTYPE, copy=False)
     return irfft2
 
 
@@ -146,7 +165,8 @@ if mode == 'deterministic':
         outputs, updated_non_trainable_variables = nn_1.stateless_call(
             trainable_variables, non_trainable_variables,
             Xscaler.standardise(q)[None])
-        tM = Mscaler.invert_standardisation(outputs)[0]
+        tM = Mscaler.invert_standardisation(
+            outputs.astype(REAL_DTYPE))[0]
         Mh = jnp.fft.rfft2(tM)
         Mh = Mh.at[:, 0, 0].set(0.)
         Mh *= M_filter
@@ -163,7 +183,8 @@ elif mode == 'stochastic':
             jnp.concatenate(
                 (Xscaler.standardise(q), eta),
                 axis=0)[None])
-        tM = Mscaler.invert_standardisation(outputs)[0]
+        tM = Mscaler.invert_standardisation(
+            outputs.astype(REAL_DTYPE))[0]
         Mh = jnp.fft.rfft2(tM)
         Mh = Mh.at[:, 0, 0].set(0.)
         Mh *= M_filter

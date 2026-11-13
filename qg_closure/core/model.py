@@ -4,11 +4,9 @@
 import pickle
 from pathlib import Path
 import jax
-from jax import jit
 from jax.tree_util import register_pytree_node_class
 jnp = jax.numpy
 fft_lib = jnp.fft
-jax.config.update("jax_enable_x64", True)
 
 
 @register_pytree_node_class
@@ -62,7 +60,6 @@ class Model():
         with open(file, "rb") as file_:
             return pickle.load(file_)
 
-    @jit
     def _evolve_one_step_stateless(
             self, qh, rhs_m2, rhs_m1, random_key, tn,
             Mh, trainable_variables, non_trainable_variables,
@@ -105,7 +102,6 @@ class Model():
                 Mh, trainable_variables, non_trainable_variables,
                 Rh, aux_trainable_variables, aux_non_trainable_variables)
 
-    @jit
     def evolve_one_step_stateless(self, i, inputs):
         return self._evolve_one_step_stateless(*inputs)
 

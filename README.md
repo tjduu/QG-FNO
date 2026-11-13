@@ -1,1 +1,48 @@
 # QG-FNO
+
+## Fast weather-training precision
+
+The default runtime is configured for accelerator training:
+
+- QG dynamics and FFTs use `float32`/`complex64`.
+- Keras variables and optimizer state remain `float32`.
+- Neural layers compute in `bfloat16` and cast their closure output back to
+  `float32` before it enters the QG solver.
+
+Use the original full-precision configuration for reference runs:
+
+```bash
+QG_ENABLE_X64=1 QG_MIXED_PRECISION=0 python scripts/train.py
+```
+
+To disable neural mixed precision while retaining the faster 32-bit QG
+solver:
+
+```bash
+QG_MIXED_PRECISION=0 python scripts/train.py
+```
+
+`QG_LOG_EVERY` controls how often training synchronizes a loss value for
+logging; it defaults to every 50 optimizer steps.
+
+## A6000 quick test
+
+Before a full training run, execute the isolated smoke-test pipeline on the
+Linux server:
+
+```bash
+bash run_quick_test.sh --workspace /scratch/qg-run \
+  --data-dir /scratch/qg-data
+```
+
+The data directory must contain `nx1024/m.pkl`, `training_data.npy`, and
+`validation_data.npy`. The script checks the GPU/JAX backend, Fourier PV
+inversion, a differentiable 12-step QG rollout, mixed-precision neural output,
+four small optimizer updates, checkpoint loading, and two one-day ensemble
+weather forecasts. Results are written to a new timestamped `quick_test_*`
+directory and never overwrite full-run models. The console and log report
+per-stage and total wall time, and `timings.tsv` stores the same durations for
+later comparisons between FP32 and mixed-BF16 runs.
+
+For a CPU-only development smoke test, skip the GPU requirement with
+`QG_REQUIRE_GPU=0`. This checks correctness only and is not a performance test.

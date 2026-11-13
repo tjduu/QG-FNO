@@ -1,9 +1,10 @@
 import os
-import jax
-jax.config.update("jax_enable_x64", True)
 os.environ["KERAS_BACKEND"] = "jax"
+from qg_closure.precision import configure_keras_precision
+import jax
 import keras as k  # noqa
-k.backend.set_floatx("float64")
+
+configure_keras_precision(k)
 jnp = jax.numpy
 kl = k.layers
 

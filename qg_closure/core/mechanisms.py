@@ -4,9 +4,7 @@ Mechanisms to be implemented in a `Model` instance.
 
 import jax
 import jax.numpy as jnp
-from jax import jit
 from jax.tree_util import register_pytree_node_class
-jax.config.update("jax_enable_x64", True)
 fft_lib = jnp.fft
 
 
@@ -36,7 +34,6 @@ class QGDynamics:
             jnp.stack([self.U_1, self.U_2])[:, None, None],
             (1, ) + self.grid.x.shape)
 
-    @jit
     def _rhs(self, qh):
         ph = self.grid._ph_from_qh(qh)
         uh = -self.grid.iky * ph
@@ -78,7 +75,6 @@ class QGDynamicsWithFourierSmoothing(QGDynamics):
         self.filter *= jnp.exp(
             -36. * (2 * grid.ky / grid.dk_y / grid.n_y) ** 36.)
 
-    @jit
     def _rhs(self, qh):
         ph = self.grid._ph_from_qh(qh)
         uh = -self.grid.iky * ph
@@ -113,7 +109,6 @@ class SpectralFilter:
         exp_filter = jnp.where(wvx <= cphi, 1., exp_filter)
         self.exp_filter = exp_filter
 
-    @jit
     def __call__(self, qh):
         return qh * self.exp_filter
 
@@ -151,7 +146,6 @@ class Diffusion:
                 -self.coefficient * self.dt
                 * self.grid.wv2i ** (-self.order))
 
-    @jit
     def __call__(self, qh):
         ph = self.grid._ph_from_qh(qh)
         ph = ph * self.multiplier

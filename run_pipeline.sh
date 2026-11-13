@@ -104,7 +104,7 @@ for stage in $(seq "$STAGE_START" "$STAGE_END"); do
     case $stage in
         0) python -u scripts/data/spinup.py 2>&1 | tee -a "$LOG_FILE" ;;
         1) python -u scripts/data/generate_training_data.py 2>&1 | tee -a "$LOG_FILE" && python -u scripts/data/generate_validation_data.py 2>&1 | tee -a "$LOG_FILE" ;;
-        2) python -u -c "exec(open('scripts/train.py').read().replace(\"loss_fn = 'energy'\", \"loss_fn = 'l2'\"))" 2>&1 | tee -a "$LOG_FILE" && log_msg "[$(date '+%H:%M:%S')] Stage 2: Training (energy)" && python -u scripts/train.py 2>&1 | tee -a "$LOG_FILE" ;;
+        2) QG_LOSS_FN=l2 python -u scripts/train.py 2>&1 | tee -a "$LOG_FILE" && log_msg "[$(date '+%H:%M:%S')] Stage 2: Training (energy)" && QG_LOSS_FN=energy python -u scripts/train.py 2>&1 | tee -a "$LOG_FILE" ;;
         3) python -u scripts/eval/long_runs.py 2>&1 | tee -a "$LOG_FILE" && python -u scripts/eval/spectrum_errors.py 2>&1 | tee -a "$LOG_FILE" && python -u scripts/eval/weather_runs.py 2>&1 | tee -a "$LOG_FILE" && python -u scripts/eval/energy_score_vs_time.py 2>&1 | tee -a "$LOG_FILE" ;;
         4) python -u scripts/figures/figure_1.py 2>&1 | tee -a "$LOG_FILE" \
            && python -u scripts/figures/figure_2.py 2>&1 | tee -a "$LOG_FILE" \

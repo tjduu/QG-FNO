@@ -3,6 +3,7 @@ A module for computing spatial statistics of a `Model` instance.
 """
 
 import jax.numpy as jnp
+from qg_closure.precision import REAL_DTYPE
 
 
 def spectral_variance(model, fh):
@@ -16,7 +17,7 @@ def spectral_variance(model, fh):
     var_dens = 2. * jnp.abs(fh) ** 2
     var_dens = var_dens.at[..., 0].set(var_dens[..., 0] / 2)
     var_dens = var_dens.at[..., -1].set(var_dens[..., -1] / 2)
-    return var_dens.sum(axis=(-1, -2), dtype="float64") / (
+    return var_dens.sum(axis=(-1, -2), dtype=REAL_DTYPE) / (
         model.grid.n_x ** 2 * model.grid.n_y ** 2)
 
 

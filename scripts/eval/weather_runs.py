@@ -8,6 +8,13 @@ to compute finite-time energy scores in energy_score_vs_time.py.
 from qg_closure.core.timesteppers import AB3
 from qg_closure.utils import coarsen_model, compute_m_filter
 from qg_closure.ml.nn import PeriodicPad2D
+from qg_closure.precision import (
+    COMPLEX_DTYPE,
+    ENABLE_X64,
+    MIXED_PRECISION,
+    NP_COMPLEX_DTYPE,
+    REAL_DTYPE,
+)
 from qg_closure.core.model import Model
 from qg_closure.config import DATA_DIR, MODEL_DIR
 from qg_closure.pipeline_config import (
@@ -25,20 +32,29 @@ from time import time
 os.environ["KERAS_BACKEND"] = "jax"
 import keras as k  # noqa
 
-jax.config.update("jax_enable_x64", True)
 k.config.enable_unsafe_deserialization()
 
 
-# Models: (model_name, is_deterministic)
-MODELS = [
+# Models: (model_name, is_deterministic). QG_MODELS may select a subset.
+ALL_MODELS = [
     ("no_closure", True),
     ("deterministic", True),
     ("stochastic", False),
 ]
+requested_models = {
+    item.strip() for item in os.environ.get(
+        "QG_MODELS", "no_closure,deterministic,stochastic"
+    ).split(",") if item.strip()
+}
+unknown_models = requested_models.difference(name for name, _ in ALL_MODELS)
+if unknown_models:
+    raise ValueError(f"Unknown QG_MODELS entries: {sorted(unknown_models)}")
+MODELS = [model for model in ALL_MODELS if model[0] in requested_models]
 
 
 def run_weather(model_name, is_deterministic, length):
     """Run N_WEATHERS ensemble forecasts at a given window length."""
+    print(f"Precision: x64={ENABLE_X64}, mixed_bfloat16={MIXED_PRECISION}")
     # Setup directories
     if model_name == "no_closure":
         run_dir = MODEL_DIR / model_name / f"weather_runs_l{length}"
@@ -82,7 +98,7 @@ def run_weather(model_name, is_deterministic, length):
     # Load validation ICs (take every LEAD_N-th one for independence)
     qhs = jnp.load(DATA_DIR / "nx1024" / "validation_data.npy")[
         : N_WEATHERS * LEAD_N: LEAD_N]
-    qhs *= filter_exp
+    qhs = qhs.astype(COMPLEX_DTYPE) * filter_exp
 
     # Define closure param_func (deterministic or stochastic)
     if model_name != "no_closure":
@@ -94,7 +110,8 @@ def run_weather(model_name, is_deterministic, length):
                 outputs, updated_non_trainable_variables = nn_1.stateless_call(
                     trainable_variables, non_trainable_variables,
                     Xscaler.standardise(q)[None])
-                tM = Mscaler.invert_standardisation(outputs)[0]
+                tM = Mscaler.invert_standardisation(
+                    outputs.astype(REAL_DTYPE))[0]
                 Mh = jnp.fft.rfft2(tM)
                 Mh = Mh.at[:, 0, 0].set(0.)
                 Mh *= M_filter
@@ -106,7 +123,8 @@ def run_weather(model_name, is_deterministic, length):
                 outputs, updated_non_trainable_variables = nn_1.stateless_call(
                     trainable_variables, non_trainable_variables,
                     jnp.concatenate((Xscaler.standardise(q), eta), axis=0)[None])
-                tM = Mscaler.invert_standardisation(outputs)[0]
+                tM = Mscaler.invert_standardisation(
+                    outputs.astype(REAL_DTYPE))[0]
                 Mh = jnp.fft.rfft2(tM)
                 Mh = Mh.at[:, 0, 0].set(0.)
                 Mh *= M_filter
@@ -160,6 +178,9 @@ def run_weather(model_name, is_deterministic, length):
         sample_qh = compute_samples(random_keys)
         return sample_qh
 
+    # One stable compilation boundary for an entire ensemble weather run.
+    sample_weather = jax.jit(sample_weather)
+
     # Generate samples
     print(f"Running {N_WEATHERS} weathers with length {length} (timesteps).")
 
@@ -173,7 +194,10 @@ def run_weather(model_name, is_deterministic, length):
     t0 = time()
 
     for i in range(len(qhs)):
-        np.save(run_dir / f"qh_{i}.npy", np.array(sample_weather(qhs[i])))
+        np.save(
+            run_dir / f"qh_{i}.npy",
+            np.asarray(sample_weather(qhs[i]), dtype=NP_COMPLEX_DTYPE),
+        )
 
     elapsed = time() - t0
     print(f"Completed in {elapsed:.0f} seconds.")
