@@ -1,2 +1,12 @@
 data/
 models/
+# Server generated data & models
+data/
+data_32bit/
+models/
+models_32bit/
+logs/
+qg_env/
+figures/
+figures_32bit/
+*.egg-info/
