@@ -50,3 +50,22 @@ When `--data-dir` is omitted, the launcher prefers a complete
 
 For a CPU-only development smoke test, skip the GPU requirement with
 `QG_REQUIRE_GPU=0`. This checks correctness only and is not a performance test.
+
+## Full deterministic 30-day experiment
+
+After the quick test passes, the complete optimized deterministic experiment
+can be launched with one command in a persistent terminal session:
+
+```bash
+bash run_deterministic_weather.sh \
+  --data-dir "$PWD/data_32bit" \
+  --workspace "$HOME/qg-runs/deterministic_weather_new"
+```
+
+The pipeline verifies the GPU and input arrays, removes all smoke-test limits,
+trains the nine-window deterministic online curriculum, runs 50 independent
+30-day forecasts for every checkpoint, validates all 450 forecast files, and
+writes daily L2 scores. The run directory contains the exact configuration,
+complete log, per-stage timings, checkpoints, forecasts, and scores. A partial
+checkpoint curriculum is rejected because the current trainer cannot resume it
+without changing the scientific training sequence.
