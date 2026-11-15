@@ -44,8 +44,34 @@ if ! command -v "$PYTHON_BIN" >/dev/null 2>&1; then
     exit 2
 fi
 
+has_complete_dataset() {
+    local root="$1/nx1024"
+    [[ -r "$root/m.pkl" ]] \
+        && [[ -r "$root/training_data.npy" ]] \
+        && [[ -r "$root/validation_data.npy" ]]
+}
+
 if [[ -z "$DATA_DIR_OVERRIDE" ]]; then
-    DATA_DIR_OVERRIDE="$WORKSPACE_DIR/data"
+    # Prefer converted 32-bit arrays when a complete set exists beside the
+    # repository. Fall back to the original generated data. Workspace-local
+    # copies are also considered for cluster layouts that separate code/data.
+    for candidate in \
+        "$SCRIPT_DIR/data_32bit" \
+        "$WORKSPACE_DIR/data_32bit" \
+        "$SCRIPT_DIR/data" \
+        "$WORKSPACE_DIR/data"; do
+        if has_complete_dataset "$candidate"; then
+            DATA_DIR_OVERRIDE="$candidate"
+            break
+        fi
+    done
+fi
+
+if [[ -z "$DATA_DIR_OVERRIDE" ]]; then
+    echo "No complete dataset was found automatically." >&2
+    echo "Use --data-dir with a directory containing nx1024/m.pkl," >&2
+    echo "training_data.npy, and validation_data.npy." >&2
+    exit 2
 fi
 
 TIMESTAMP="$(date '+%Y%m%d_%H%M%S')"

@@ -44,5 +44,9 @@ directory and never overwrite full-run models. The console and log report
 per-stage and total wall time, and `timings.tsv` stores the same durations for
 later comparisons between FP32 and mixed-BF16 runs.
 
+When `--data-dir` is omitted, the launcher prefers a complete
+`data_32bit/nx1024` dataset beside the repository and falls back to
+`data/nx1024`. It never generates or overwrites these source arrays.
+
 For a CPU-only development smoke test, skip the GPU requirement with
 `QG_REQUIRE_GPU=0`. This checks correctness only and is not a performance test.
