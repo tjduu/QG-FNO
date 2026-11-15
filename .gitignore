@@ -10,3 +10,8 @@ qg_env/
 figures/
 figures_32bit/
 *.egg-info/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
