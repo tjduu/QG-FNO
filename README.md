@@ -69,3 +69,26 @@ writes daily L2 scores. The run directory contains the exact configuration,
 complete log, per-stage timings, checkpoints, forecasts, and scores. A partial
 checkpoint curriculum is rejected because the current trainer cannot resume it
 without changing the scientific training sequence.
+
+## Full stochastic 30-day experiment
+
+The matching optimized stochastic experiment preserves the paper's ensemble
+structure: four members estimate the energy-score training objective and 20
+members are used for weather evaluation. It uses the same nine training windows
+and 30-day forecast configuration as the deterministic optimized run:
+
+```bash
+bash run_stochastic_weather.sh \
+  --data-dir "$PWD/data_32bit" \
+  --workspace "$HOME/qg-runs/stochastic_weather_new" \
+  --deterministic-scores \
+    "$HOME/qg-runs/deterministic_weather_new/scores/deterministic_l2_by_day.csv"
+```
+
+Before the full curriculum, the launcher runs one four-member training batch at
+the maximum 360-step horizon to detect GPU memory problems early. It then trains
+all stochastic checkpoints, generates 20-member ensembles for 50 independent
+30-day weather cases, verifies finite outputs and noncollapsed ensemble spread,
+computes the fair energy score, and optionally creates a matched deterministic
+versus stochastic comparison table. Stochastic forecast arrays require roughly
+9 GiB; the launcher requires at least 15 GiB of free workspace storage.

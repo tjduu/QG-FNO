@@ -92,6 +92,13 @@ nn_1 = JamesNet(
 )
 nn_2 = None
 
+# Used only by the long-horizon GPU memory probe.  A zero closure keeps the
+# otherwise untrained 360-step trajectory dynamically stable while preserving
+# the full neural forward/backward graph and its memory requirement.
+if os.environ.get("QG_ZERO_INIT_CLOSURE", "0") == "1":
+    nn_1.set_weights([np.zeros_like(weight) for weight in nn_1.get_weights()])
+    print("Closure weights zero-initialized for the GPU memory probe.")
+
 m = Model.load(data_dir / "m.pkl")
 m_coarse = coarsen_model(m, factor=m.grid.n_x // coarse_n_x)
 
