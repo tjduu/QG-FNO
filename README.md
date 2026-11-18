@@ -92,3 +92,31 @@ all stochastic checkpoints, generates 20-member ensembles for 50 independent
 computes the fair energy score, and optionally creates a matched deterministic
 versus stochastic comparison table. Stochastic forecast arrays require roughly
 9 GiB; the launcher requires at least 15 GiB of free workspace storage.
+
+## Focused deterministic–stochastic weather evaluation
+
+After both weather experiments finish, run the scale-and-training-horizon
+evaluation without retraining either model:
+
+```bash
+bash run_pruned_weather_eval.sh \
+  --data-dir "$PWD/data_32bit" \
+  --deterministic-workspace "$HOME/qg-runs/deterministic_weather_new" \
+  --stochastic-workspace "$HOME/qg-runs/stochastic_weather_new" \
+  --output-dir "$HOME/qg-runs/weather_evaluation"
+```
+
+The first 25 contiguous weather cases select one training horizon separately
+for the deterministic and stochastic models. The remaining 25 cases are used
+for reporting. The fixed selection objective averages a dimensionless fair
+energy score across large, intermediate, and near-cutoff Fourier bands over
+forecast days 10–30. Layer and scale normalizations are calculated from the
+selection truth only.
+
+The evaluation produces three figures: scale-specific score versus lead time,
+training-horizon saturation, and a scale-by-horizon improvement heatmap. CSV
+files retain all case-level scores, bootstrap intervals, checkpoint selection,
+and the selected-model comparison. `evaluation_manifest.json` records every
+input, split, metric convention, and normalization. Because there is only one
+truth trajectory per initial condition, the output evaluates forecast
+distributions but deliberately does not claim conditional ensemble calibration.
