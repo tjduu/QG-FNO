@@ -54,11 +54,19 @@ def parse_args():
     )
     parser.add_argument(
         "--deterministic-workspace", type=Path, required=True,
-        help="Deterministic run workspace containing models/deterministic.",
+        help="Workspace containing the requested deterministic model.",
     )
     parser.add_argument(
         "--stochastic-workspace", type=Path, required=True,
-        help="Stochastic run workspace containing models/stochastic.",
+        help="Workspace containing the requested stochastic model.",
+    )
+    parser.add_argument(
+        "--deterministic-model-name", default="deterministic",
+        help="Model directory within the deterministic workspace.",
+    )
+    parser.add_argument(
+        "--stochastic-model-name", default="stochastic",
+        help="Model directory within the stochastic workspace.",
     )
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument(
@@ -595,9 +603,11 @@ def main():
 
     model_dirs = {
         "deterministic": resolve_model_dir(
-            args.deterministic_workspace, "deterministic"
+            args.deterministic_workspace, args.deterministic_model_name
         ),
-        "stochastic": resolve_model_dir(args.stochastic_workspace, "stochastic"),
+        "stochastic": resolve_model_dir(
+            args.stochastic_workspace, args.stochastic_model_name
+        ),
     }
     windows, n_cases, metadata = inspect_forecasts(model_dirs)
     if n_cases - args.selection_cases < 2:
@@ -700,6 +710,10 @@ def main():
         "data_dir": str(args.data_dir.resolve()),
         "validation_file": str(validation_path),
         "model_dirs": {key: str(value) for key, value in model_dirs.items()},
+        "model_names": {
+            "deterministic": args.deterministic_model_name,
+            "stochastic": args.stochastic_model_name,
+        },
         "output_dir": str(output),
         "windows": windows,
         "n_cases": n_cases,

@@ -5,6 +5,10 @@
 # Or use a container like: nvcr.io/nvidia/jax:25.04-py3
 
 keras==3.12.0
+# These versions are compatible with the server's existing JAX 0.6.2 build.
+# Install them after JAX so pip keeps the CUDA-enabled JAX installation.
+equinox==0.12.2
+optax==0.2.5
 numpy==1.26.4
 matplotlib==3.8.4
 scipy==1.12.0

@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import os
 from pathlib import Path
 
 import numpy as np
@@ -25,7 +26,8 @@ def main():
     args = parser.parse_args()
 
     data_root = Path(DATA_DIR) / "nx1024"
-    model_dir = Path(MODEL_DIR) / "deterministic"
+    model_name = os.environ.get("QG_MODEL_NAME", "deterministic")
+    model_dir = Path(MODEL_DIR) / model_name
 
     model = Model.load(str(data_root / "m.pkl"))
     coarse = coarsen_model(

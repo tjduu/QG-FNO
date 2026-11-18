@@ -8,6 +8,7 @@ to compute finite-time energy scores in energy_score_vs_time.py.
 from qg_closure.core.timesteppers import AB3
 from qg_closure.utils import coarsen_model, compute_m_filter
 from qg_closure.ml.nn import PeriodicPad2D
+from qg_closure.ml.closures import CLOSURE_VARIANTS
 from qg_closure.precision import (
     COMPLEX_DTYPE,
     ENABLE_X64,
@@ -40,6 +41,8 @@ ALL_MODELS = [
     ("no_closure", True),
     ("deterministic", True),
     ("stochastic", False),
+    ("deterministic_fno", True),
+    ("stochastic_fno", False),
 ]
 requested_models = {
     item.strip() for item in os.environ.get(
@@ -60,14 +63,21 @@ def run_weather(model_name, is_deterministic, length):
         run_dir = MODEL_DIR / model_name / f"weather_runs_l{length}"
         param_func = None
         nn_1 = None
+        architecture = None
     else:
         model_dir = MODEL_DIR / model_name
         run_dir = model_dir / f"weather_runs_l{length}"
+        architecture = CLOSURE_VARIANTS[model_name]["architecture"]
 
         # Load trained closure
-        nn_1 = k.saving.load_model(
-            str(model_dir / f"nn_1_l{length}.keras"),
-            custom_objects={"PeriodicPad2D": PeriodicPad2D})
+        if architecture == "fno":
+            from qg_closure.ml.fno import apply_fno, load_fno
+
+            nn_1 = load_fno(model_dir / f"model_l{length}.eqx")
+        else:
+            nn_1 = k.saving.load_model(
+                str(model_dir / f"nn_1_l{length}.keras"),
+                custom_objects={"PeriodicPad2D": PeriodicPad2D})
 
         with open(model_dir / "Xscaler.pkl", "rb") as file:
             Xscaler = pickle.load(file)
@@ -104,10 +114,17 @@ def run_weather(model_name, is_deterministic, length):
     if model_name != "no_closure":
         M_filter = compute_m_filter(m_coarse.grid, COARSE_RESOLUTION)
 
+        def apply_closure(trainable_variables, non_trainable_variables, inputs):
+            if architecture == "fno":
+                return apply_fno(trainable_variables, inputs), non_trainable_variables
+            return nn_1.stateless_call(
+                trainable_variables, non_trainable_variables, inputs
+            )
+
         if is_deterministic:
             def param_func(trainable_variables, non_trainable_variables, qh, Mh, Rh, key):
                 q = jnp.fft.irfft2(qh)
-                outputs, updated_non_trainable_variables = nn_1.stateless_call(
+                outputs, updated_non_trainable_variables = apply_closure(
                     trainable_variables, non_trainable_variables,
                     Xscaler.standardise(q)[None])
                 tM = Mscaler.invert_standardisation(
@@ -120,7 +137,7 @@ def run_weather(model_name, is_deterministic, length):
             def param_func(trainable_variables, non_trainable_variables, qh, Mh, Rh, key):
                 q = jnp.fft.irfft2(qh)
                 eta = jax.random.normal(key, q.shape)
-                outputs, updated_non_trainable_variables = nn_1.stateless_call(
+                outputs, updated_non_trainable_variables = apply_closure(
                     trainable_variables, non_trainable_variables,
                     jnp.concatenate((Xscaler.standardise(q), eta), axis=0)[None])
                 tM = Mscaler.invert_standardisation(
@@ -154,6 +171,12 @@ def run_weather(model_name, is_deterministic, length):
                 None,
             )
         else:
+            if architecture == "fno":
+                trainable_variables = nn_1
+                non_trainable_variables = ()
+            else:
+                trainable_variables = nn_1.trainable_variables
+                non_trainable_variables = nn_1.non_trainable_variables
             state = (
                 qh,
                 jnp.zeros_like(qh),
@@ -161,8 +184,8 @@ def run_weather(model_name, is_deterministic, length):
                 jax.random.PRNGKey(1),
                 0,
                 jnp.zeros_like(qh),
-                nn_1.trainable_variables,
-                nn_1.non_trainable_variables,
+                trainable_variables,
+                non_trainable_variables,
                 None,
                 None,
                 None,

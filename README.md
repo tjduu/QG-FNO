@@ -25,6 +25,41 @@ QG_MIXED_PRECISION=0 python scripts/train.py
 `QG_LOG_EVERY` controls how often training synchronizes a loss value for
 logging; it defaults to every 50 optimizer steps.
 
+## Standard FNO experiments
+
+Two Equinox FNO variants use the same data, online QG rollout, nine training
+windows, stochastic ensemble sizes, forecast artifacts, and scoring code as
+the CNN variants:
+
+```bash
+python -m pip install equinox==0.12.2 optax==0.2.5
+
+bash run_deterministic_fno_weather.sh \
+  --data-dir "$PWD/data_32bit" \
+  --workspace "$HOME/qg-runs/deterministic_fno_weather_new"
+
+bash run_stochastic_fno_weather.sh \
+  --data-dir "$PWD/data_32bit" \
+  --workspace "$HOME/qg-runs/stochastic_fno_weather_new"
+```
+
+The fair baseline is a standard four-block FNO with width 12, 16 retained
+modes in each direction, and the textbook learned 1x1 residual. It has about
+0.59 million real parameters, compared with about 0.62 million in the CNN.
+There are no coordinate channels and no custom spatial convolution. FFTs and
+spectral multiplication stay in `float32`/`complex64`; only real pointwise
+maps use mixed-bfloat16 compute. FNO checkpoints use `.eqx` files and include
+`model_config.json`, while forecast arrays have exactly the existing format.
+
+The launchers first run a model/data preflight and a one-batch 360-step memory
+probe. Add `--skip-memory-probe` only after the same configuration has already
+passed on the target GPU.
+
+The reserved follow-up design, to use only if the strict FNO cannot represent
+the small-scale closure adequately, is to replace each 1x1 residual with a
+periodic 3x3 local convolution. It is intentionally not part of the baseline,
+so the first comparison remains a standard FNO-versus-CNN comparison.
+
 ## A6000 quick test
 
 Before a full training run, execute the isolated smoke-test pipeline on the
@@ -104,6 +139,13 @@ bash run_pruned_weather_eval.sh \
   --deterministic-workspace "$HOME/qg-runs/deterministic_weather_new" \
   --stochastic-workspace "$HOME/qg-runs/stochastic_weather_new" \
   --output-dir "$HOME/qg-runs/weather_evaluation"
+```
+
+To evaluate the FNO pair with exactly the same calculations, add:
+
+```bash
+  --deterministic-model deterministic_fno \
+  --stochastic-model stochastic_fno
 ```
 
 The first 25 contiguous weather cases select one training horizon separately

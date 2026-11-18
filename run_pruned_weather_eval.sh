@@ -10,6 +10,8 @@ DATA_DIR="${QG_DATA_DIR:-}"
 DETERMINISTIC_WORKSPACE=""
 STOCHASTIC_WORKSPACE=""
 OUTPUT_DIR=""
+DETERMINISTIC_MODEL_NAME="deterministic"
+STOCHASTIC_MODEL_NAME="stochastic"
 SELECTION_CASES=25
 BOOTSTRAP_SAMPLES=1000
 BOOTSTRAP_BLOCK_SIZE=2
@@ -25,6 +27,9 @@ Required:
 Options:
   --data-dir DIR          Data root containing nx1024/ (default: auto-detect)
   --output-dir DIR        Evaluation output (default: ~/qg-runs/weather_evaluation_TIMESTAMP)
+  --deterministic-model NAME
+                          Model directory name (default: deterministic)
+  --stochastic-model NAME Model directory name (default: stochastic)
   --selection-cases N     First N cases used to select horizon (default: 25)
   --bootstrap-samples N   Block-bootstrap replicates (default: 1000)
   --bootstrap-block N     Adjacent cases per bootstrap block (default: 2)
@@ -49,6 +54,10 @@ while [[ $# -gt 0 ]]; do
         --stochastic-workspace=*) STOCHASTIC_WORKSPACE="${1#*=}"; shift ;;
         --output-dir) OUTPUT_DIR="$2"; shift 2 ;;
         --output-dir=*) OUTPUT_DIR="${1#*=}"; shift ;;
+        --deterministic-model) DETERMINISTIC_MODEL_NAME="$2"; shift 2 ;;
+        --deterministic-model=*) DETERMINISTIC_MODEL_NAME="${1#*=}"; shift ;;
+        --stochastic-model) STOCHASTIC_MODEL_NAME="$2"; shift 2 ;;
+        --stochastic-model=*) STOCHASTIC_MODEL_NAME="${1#*=}"; shift ;;
         --selection-cases) SELECTION_CASES="$2"; shift 2 ;;
         --selection-cases=*) SELECTION_CASES="${1#*=}"; shift ;;
         --bootstrap-samples) BOOTSTRAP_SAMPLES="$2"; shift 2 ;;
@@ -113,6 +122,8 @@ export XLA_PYTHON_CLIENT_PREALLOCATE=false
 echo "Focused QG weather evaluation"
 echo "Deterministic workspace: $DETERMINISTIC_WORKSPACE"
 echo "Stochastic workspace: $STOCHASTIC_WORKSPACE"
+echo "Deterministic model directory: $DETERMINISTIC_MODEL_NAME"
+echo "Stochastic model directory: $STOCHASTIC_MODEL_NAME"
 echo "Reference data: $DATA_DIR"
 echo "Output: $OUTPUT_DIR"
 echo "Started: $(date --iso-8601=seconds)"
@@ -121,6 +132,8 @@ python -u scripts/eval/pruned_weather_evaluation.py \
     --data-dir "$DATA_DIR" \
     --deterministic-workspace "$DETERMINISTIC_WORKSPACE" \
     --stochastic-workspace "$STOCHASTIC_WORKSPACE" \
+    --deterministic-model-name "$DETERMINISTIC_MODEL_NAME" \
+    --stochastic-model-name "$STOCHASTIC_MODEL_NAME" \
     --output-dir "$OUTPUT_DIR" \
     --selection-cases "$SELECTION_CASES" \
     --bootstrap-samples "$BOOTSTRAP_SAMPLES" \
