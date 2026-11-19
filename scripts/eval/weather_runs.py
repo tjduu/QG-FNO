@@ -156,6 +156,15 @@ def run_weather(model_name, is_deterministic, length):
         LEAD_N, COARSE_TIMESTEPS_PER_DAY)
 
     n_samples = 1 if is_deterministic else N_SAMPLES
+    requested_devices = int(os.environ.get("QG_NUM_GPUS", "1"))
+    if requested_devices < 1:
+        raise ValueError("QG_NUM_GPUS must be positive")
+    if jax.local_device_count() != requested_devices:
+        raise RuntimeError(
+            f"QG_NUM_GPUS={requested_devices}, but JAX found "
+            f"{jax.local_device_count()} local devices"
+        )
+    devices = jax.local_devices()[:requested_devices]
 
     def sample_weather(qh):
         if model_name == "no_closure":
@@ -203,8 +212,13 @@ def run_weather(model_name, is_deterministic, length):
         sample_qh = compute_samples(random_keys)
         return sample_qh
 
-    # One stable compilation boundary for an entire ensemble weather run.
-    sample_weather = jax.jit(sample_weather)
+    # One stable compilation boundary. With multiple GPUs, each device runs a
+    # different weather initial condition while retaining the complete member
+    # ensemble for that case.
+    if requested_devices > 1:
+        sample_weather_batch = jax.pmap(sample_weather, devices=devices)
+    else:
+        sample_weather_batch = jax.jit(sample_weather)
 
     # Generate samples
     print(f"Running {N_WEATHERS} weathers with length {length} (timesteps).")
@@ -218,11 +232,31 @@ def run_weather(model_name, is_deterministic, length):
 
     t0 = time()
 
-    for i in range(len(qhs)):
-        np.save(
-            run_dir / f"qh_{i}.npy",
-            np.asarray(sample_weather(qhs[i]), dtype=NP_COMPLEX_DTYPE),
+    if requested_devices > 1:
+        print(
+            f"Weather data parallelism: {requested_devices} devices, one "
+            "initial condition per device"
         )
+        for start in range(0, len(qhs), requested_devices):
+            stop = min(start + requested_devices, len(qhs))
+            batch = qhs[start:stop]
+            valid_count = stop - start
+            if valid_count < requested_devices:
+                padding = jnp.repeat(
+                    batch[-1:], requested_devices - valid_count, axis=0
+                )
+                batch = jnp.concatenate((batch, padding), axis=0)
+            forecasts = np.asarray(
+                sample_weather_batch(batch), dtype=NP_COMPLEX_DTYPE
+            )
+            for offset in range(valid_count):
+                np.save(run_dir / f"qh_{start + offset}.npy", forecasts[offset])
+    else:
+        for i in range(len(qhs)):
+            np.save(
+                run_dir / f"qh_{i}.npy",
+                np.asarray(sample_weather_batch(qhs[i]), dtype=NP_COMPLEX_DTYPE),
+            )
 
     elapsed = time() - t0
     print(f"Completed in {elapsed:.0f} seconds.")

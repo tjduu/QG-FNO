@@ -71,6 +71,14 @@ def main():
         raise RuntimeError(f"{args.variant} requires QG_LOSS_FN={expected_loss}")
     if jax.default_backend() != "gpu":
         raise RuntimeError(f"Expected JAX GPU backend, got {jax.default_backend()}")
+    requested_devices = int(os.environ.get("QG_NUM_GPUS", "1"))
+    if requested_devices < 1:
+        raise RuntimeError("QG_NUM_GPUS must be positive")
+    if jax.local_device_count() != requested_devices:
+        raise RuntimeError(
+            f"Requested {requested_devices} JAX devices but found "
+            f"{jax.local_device_count()}: {jax.local_devices()}"
+        )
     expected_windows = [1, 12, 24, 48, 96, 144, 216, 288, 360]
     if WINDOW_LENGTHS.tolist() != expected_windows:
         raise RuntimeError(f"Unexpected training windows: {WINDOW_LENGTHS}")
@@ -152,6 +160,7 @@ def main():
         "optax_version": optax.__version__,
         "jax_backend": jax.default_backend(),
         "jax_devices": [str(device) for device in jax.devices()],
+        "data_parallel_devices": requested_devices,
         "cuda_visible_devices": os.environ.get("CUDA_VISIBLE_DEVICES"),
         "data_dir": str(DATA_DIR),
         "model_dir": str(MODEL_DIR),

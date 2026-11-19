@@ -42,6 +42,14 @@ def _reset_adam_count(optimizer_state):
     return tuple(state)
 
 
+def _unreplicate(tree):
+    """Remove the leading device axis from a replicated pytree."""
+    return jax.tree.map(
+        lambda value: value[0] if eqx.is_array(value) else value,
+        tree,
+    )
+
+
 def train_fno(
     model,
     length,
@@ -159,6 +167,28 @@ def train_fno(
 
     loss_and_grad = eqx.filter_value_and_grad(online_loss)
 
+    requested_devices = int(os.environ.get("QG_NUM_GPUS", "1"))
+    if requested_devices < 1:
+        raise ValueError("QG_NUM_GPUS must be positive")
+    if jax.local_device_count() != requested_devices:
+        raise RuntimeError(
+            f"QG_NUM_GPUS={requested_devices}, but JAX found "
+            f"{jax.local_device_count()} local devices"
+        )
+    devices = jax.local_devices()[:requested_devices]
+    use_data_parallel = requested_devices > 1
+    global_batch_size = int(train_dataset.element_spec[0].shape[0])
+    if global_batch_size % requested_devices:
+        raise ValueError(
+            f"Global batch size {global_batch_size} must be divisible by "
+            f"QG_NUM_GPUS={requested_devices}"
+        )
+    print(
+        f"FNO data parallelism: {requested_devices} device(s), global batch "
+        f"{global_batch_size}, per-device batch "
+        f"{global_batch_size // requested_devices}"
+    )
+
     @eqx.filter_jit
     def train_step(current_model, current_optimizer_state, values, key, step):
         loss, grads = loss_and_grad(current_model, values, key)
@@ -179,6 +209,55 @@ def train_fno(
     def eval_step(current_model, values, key):
         return online_loss(current_model, values, key)
 
+    if use_data_parallel:
+        axis_name = "qg_data_parallel"
+
+        @eqx.filter_pmap(
+            in_axes=(0, 0, 0, 0, None),
+            axis_name=axis_name,
+            devices=devices,
+        )
+        def parallel_train_step(
+            current_model, current_optimizer_state, values, key, step
+        ):
+            loss, grads = loss_and_grad(current_model, values, key)
+            loss = jax.lax.pmean(loss, axis_name)
+            grads = jax.tree.map(
+                lambda value: (
+                    jax.lax.pmean(value, axis_name)
+                    if eqx.is_array(value) else value
+                ),
+                grads,
+            )
+            updates, current_optimizer_state = optimizer.update(
+                grads,
+                current_optimizer_state,
+                eqx.filter(current_model, eqx.is_inexact_array),
+            )
+            learning_rate = _phase_learning_rate(step, steps_per_epoch)
+            updates = jax.tree.map(
+                lambda update: (
+                    None if update is None else -learning_rate * update
+                ),
+                updates,
+            )
+            current_model = eqx.apply_updates(current_model, updates)
+            return loss, current_model, current_optimizer_state
+
+        @eqx.filter_pmap(
+            in_axes=(0, 0, 0),
+            axis_name=axis_name,
+            devices=devices,
+        )
+        def parallel_eval_step(current_model, values, key):
+            loss = online_loss(current_model, values, key)
+            return jax.lax.pmean(loss, axis_name)
+
+        replicated_model = jax.device_put_replicated(model, devices)
+        replicated_optimizer_state = jax.device_put_replicated(
+            optimizer_state, devices
+        )
+
     key_train = jax.random.PRNGKey(2)
     batch_loss = []
     epoch_loss = []
@@ -194,13 +273,31 @@ def train_fno(
         for step, data in enumerate(train_dataset.take(steps_per_epoch)):
             _, key_train = jax.random.split(key_train)
             values = np.asarray(data[0], dtype=NP_COMPLEX_DTYPE)
-            loss, model, optimizer_state = train_step(
-                model,
-                optimizer_state,
-                values,
-                key_train,
-                jnp.asarray(phase_step, dtype=jnp.int32),
-            )
+            if use_data_parallel:
+                sharded_values = values.reshape(
+                    requested_devices,
+                    global_batch_size // requested_devices,
+                    *values.shape[1:],
+                )
+                device_keys = jax.random.split(key_train, requested_devices)
+                losses, replicated_model, replicated_optimizer_state = (
+                    parallel_train_step(
+                        replicated_model,
+                        replicated_optimizer_state,
+                        sharded_values,
+                        device_keys,
+                        jnp.asarray(phase_step, dtype=jnp.int32),
+                    )
+                )
+                loss = losses[0]
+            else:
+                loss, model, optimizer_state = train_step(
+                    model,
+                    optimizer_state,
+                    values,
+                    key_train,
+                    jnp.asarray(phase_step, dtype=jnp.int32),
+                )
             phase_step += 1
             batch_loss.append(loss)
             if step % log_every == 0:
@@ -229,7 +326,18 @@ def train_fno(
         for data in test_dataset.take(test_steps):
             _, key_train, key_test = jax.random.split(key_train, 3)
             values = np.asarray(data[0], dtype=NP_COMPLEX_DTYPE)
-            test_loss = eval_step(model, values, key_test)
+            if use_data_parallel:
+                sharded_values = values.reshape(
+                    requested_devices,
+                    global_batch_size // requested_devices,
+                    *values.shape[1:],
+                )
+                device_keys = jax.random.split(key_test, requested_devices)
+                test_loss = parallel_eval_step(
+                    replicated_model, sharded_values, device_keys
+                )[0]
+            else:
+                test_loss = eval_step(model, values, key_test)
             current_test_losses.append(test_loss)
             batch_test_loss.append(test_loss)
         mean_test_loss = jnp.mean(jnp.asarray(current_test_losses))
@@ -238,6 +346,10 @@ def train_fno(
             f"Test loss at end of epoch {epoch}: "
             f"{float(jax.device_get(mean_test_loss)):.6f}"
         )
+
+    if use_data_parallel:
+        model = _unreplicate(replicated_model)
+        optimizer_state = _unreplicate(replicated_optimizer_state)
 
     checkpoint = model_dir / f"model_l{length}.eqx"
     save_fno(model, checkpoint, variant=variant)

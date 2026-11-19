@@ -48,7 +48,8 @@ bash run_deterministic_fno_local_weather.sh \
 # the CNN parameter count, without the local 3x3 branch.
 bash run_deterministic_fno_m28w7_weather.sh \
   --data-dir "$PWD/data_32bit" \
-  --workspace "$HOME/qg-runs/deterministic_fno_m28w7_weather_new"
+  --workspace "$HOME/qg-runs/deterministic_fno_m28w7_weather_new" \
+  --gpus 0,1
 
 bash run_stochastic_fno_weather.sh \
   --data-dir "$PWD/data_32bit" \
@@ -80,6 +81,15 @@ blocks, projection width 32, the pointwise 1x1 residual, and no coordinate or
 local-convolution branch. It has 615,223 real parameters, within 1.3% of the
 623,256-parameter CNN. The separate `deterministic_fno_m28w7` variant and
 workspace preserve both earlier FNO trials.
+
+FNO launchers accept `--gpus 0,1` for synchronous two-GPU data parallelism.
+The global training batch remains four: each GPU advances two independent QG
+trajectories, gradients are averaged, and one identical optimizer update is
+applied on both devices. Weather evaluation assigns a different initial
+condition to each GPU. `--gpu 0` retains the original single-GPU behavior.
+The numerical objective and global batch size are unchanged, but wall-time
+speedup will be less than exactly 2x because gradient synchronization,
+compilation, data loading, checkpointing, and scoring remain shared overheads.
 
 ### Recorded deterministic FNO trials
 

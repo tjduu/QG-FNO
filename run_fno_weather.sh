@@ -38,7 +38,7 @@ if [[ "$MODE" == "stochastic" ]]; then
 fi
 DATA_DIR="${QG_DATA_DIR:-}"
 WORKSPACE_DIR="${QG_WORKSPACE_DIR:-$HOME/qg-runs/${VARIANT}_weather_$TIMESTAMP}"
-GPU_ID="${QG_GPU_ID:-0}"
+GPU_IDS="${QG_GPU_IDS:-${QG_GPU_ID:-0}}"
 SKIP_TRAINING=0
 SKIP_MEMORY_PROBE=0
 
@@ -49,7 +49,8 @@ Usage: bash run_fno_weather.sh $MODE [options]
 Options:
   --data-dir DIR       Data root containing nx1024/ (default: auto-detect)
   --workspace DIR      Run directory (default: ~/qg-runs/${VARIANT}_weather_TIMESTAMP)
-  --gpu ID             Physical GPU selected through CUDA_VISIBLE_DEVICES
+  --gpu ID             One physical GPU (backward-compatible shorthand)
+  --gpus IDS           Comma-separated physical GPUs, for example 0,1
   --skip-training      Use complete checkpoints already in WORKSPACE/models
   --skip-memory-probe  Skip the one-batch 360-step GPU memory test
   -h, --help           Show this help
@@ -67,8 +68,8 @@ while [[ $# -gt 0 ]]; do
         --data-dir=*) DATA_DIR="${1#*=}"; shift ;;
         -w|--workspace) WORKSPACE_DIR="$2"; shift 2 ;;
         --workspace=*) WORKSPACE_DIR="${1#*=}"; shift ;;
-        --gpu) GPU_ID="$2"; shift 2 ;;
-        --gpu=*) GPU_ID="${1#*=}"; shift ;;
+        --gpu|--gpus) GPU_IDS="$2"; shift 2 ;;
+        --gpu=*|--gpus=*) GPU_IDS="${1#*=}"; shift ;;
         --skip-training) SKIP_TRAINING=1; shift ;;
         --skip-memory-probe) SKIP_MEMORY_PROBE=1; shift ;;
         -h|--help) usage; exit 0 ;;
@@ -128,7 +129,19 @@ cd "$SCRIPT_DIR"
 export PYTHONPATH="$SCRIPT_DIR:${PYTHONPATH:-}"
 export PYTHONUNBUFFERED=1
 export KERAS_BACKEND=jax
-export CUDA_VISIBLE_DEVICES="$GPU_ID"
+export CUDA_VISIBLE_DEVICES="$GPU_IDS"
+IFS=',' read -r -a QG_GPU_ARRAY <<< "$GPU_IDS"
+if [[ "${#QG_GPU_ARRAY[@]}" -lt 1 ]]; then
+    echo "At least one GPU ID is required." >&2
+    exit 2
+fi
+for gpu in "${QG_GPU_ARRAY[@]}"; do
+    if [[ ! "$gpu" =~ ^[0-9]+$ ]]; then
+        echo "Invalid GPU list '$GPU_IDS'; expected IDs such as 0 or 0,1." >&2
+        exit 2
+    fi
+done
+export QG_NUM_GPUS="${#QG_GPU_ARRAY[@]}"
 export XLA_PYTHON_CLIENT_PREALLOCATE="${XLA_PYTHON_CLIENT_PREALLOCATE:-false}"
 export QG_DATA_DIR="$DATA_DIR"
 export QG_MODEL_DIR="$WORKSPACE_DIR/models"
@@ -188,7 +201,8 @@ else
 fi
 echo "Workspace: $WORKSPACE_DIR"
 echo "Data: $DATA_DIR"
-echo "Selected physical GPU: $GPU_ID"
+echo "Selected physical GPU(s): $GPU_IDS"
+echo "Data-parallel JAX devices: $QG_NUM_GPUS"
 
 run_stage preflight "FNO and dataset preflight" \
     python -u scripts/preflight_fno_weather.py \
