@@ -19,7 +19,7 @@ from qg_closure.ml.fno import (
 )
 
 
-def build_model(in_channels=2, mixed_precision=False):
+def build_model(in_channels=2, mixed_precision=False, local_kernel_size=0):
     return FNO2d(
         in_channels,
         width=12,
@@ -27,6 +27,7 @@ def build_model(in_channels=2, mixed_precision=False):
         modes_y=16,
         n_blocks=4,
         projection_width=32,
+        local_kernel_size=local_kernel_size,
         mixed_precision=mixed_precision,
         key=jax.random.PRNGKey(7),
     )
@@ -39,6 +40,15 @@ def test_fno_variants_are_registered():
         "loss_fn": "l2",
         "architecture": "fno",
         "display_name": "Deterministic FNO",
+        "fno_local_kernel_size": 0,
+    }
+    assert CLOSURE_VARIANTS["deterministic_fno_local"] == {
+        "dir_name": "deterministic_fno_local",
+        "is_deterministic": True,
+        "loss_fn": "l2",
+        "architecture": "fno",
+        "display_name": "Deterministic FNO + local 3x3",
+        "fno_local_kernel_size": 3,
     }
     assert CLOSURE_VARIANTS["stochastic_fno"]["loss_fn"] == "energy"
     assert not CLOSURE_VARIANTS["stochastic_fno"]["is_deterministic"]
@@ -56,9 +66,51 @@ def test_fno_shape_dtype_parameter_count_and_config():
     assert real_parameter_count(deterministic) == 590_966
     assert real_parameter_count(stochastic) == 590_990
     assert deterministic.config()["local_residual"] == "pointwise_1x1"
+    assert deterministic.config()["local_kernel_size"] == 0
     assert deterministic.config()["last_fourier_block_activation"] is False
     assert deterministic.config()["coordinate_channels"] is False
     assert deterministic.blocks[0].spectral.weight_pos_real.dtype == jnp.float32
+
+
+def test_local_branch_is_zero_initialised_trainable_and_size_matched():
+    standard = build_model(2)
+    local = build_model(2, local_kernel_size=3)
+    inputs = jax.random.normal(jax.random.PRNGKey(21), (1, 2, 64, 64))
+
+    np.testing.assert_array_equal(
+        apply_fno(local, inputs), apply_fno(standard, inputs)
+    )
+    assert real_parameter_count(local) == 596_198
+    assert local.config()["architecture"] == "fno2d_local3x3"
+    assert local.config()["local_residual"] == "pointwise_1x1+periodic_3x3"
+    assert local.config()["local_kernel_size"] == 3
+
+    def loss(current_model):
+        return jnp.mean(apply_fno(current_model, inputs) ** 2)
+
+    _, grads = eqx.filter_value_and_grad(loss)(local)
+    assert all(
+        bool(jnp.linalg.norm(block.local.weight) > 0)
+        for block in grads.blocks
+    )
+
+
+def test_local_fno_is_periodic_translation_equivariant():
+    model = build_model(2, local_kernel_size=3)
+    # Make the local branch nonzero so this tests periodic convolution rather
+    # than only the unchanged standard-FNO path.
+    model = eqx.tree_at(
+        lambda item: item.blocks[0].local.weight,
+        model,
+        jnp.ones_like(model.blocks[0].local.weight) * 1e-3,
+    )
+    inputs = jax.random.normal(jax.random.PRNGKey(22), (1, 2, 64, 64))
+    shift = (6, -9)
+    expected = jnp.roll(apply_fno(model, inputs), shift, axis=(-2, -1))
+    actual = apply_fno(
+        model, jnp.roll(inputs, shift, axis=(-2, -1))
+    )
+    np.testing.assert_allclose(actual, expected, rtol=2e-4, atol=2e-4)
 
 
 def test_fno_is_periodic_translation_equivariant():

@@ -49,6 +49,44 @@ class PointwiseLinear(eqx.Module):
         return jnp.einsum("oi,ihw->ohw", self.weight, x) + self.bias
 
 
+class PeriodicConv2d(eqx.Module):
+    """FP32 periodic spatial convolution for the local FNO branch.
+
+    The weights start at zero so the augmented model initially has exactly the
+    same forward map as the standard FNO. Gradients can immediately train the
+    branch without changing the spectral or pointwise initialization.
+    """
+
+    weight: jax.Array
+    bias: jax.Array
+    kernel_size: int = eqx.field(static=True)
+
+    def __init__(self, channels, kernel_size=3):
+        if kernel_size < 1 or kernel_size % 2 != 1:
+            raise ValueError("PeriodicConv2d requires a positive odd kernel")
+        self.weight = jnp.zeros(
+            (channels, channels, kernel_size, kernel_size), dtype=REAL_DTYPE
+        )
+        self.bias = jnp.zeros((channels, 1, 1), dtype=REAL_DTYPE)
+        self.kernel_size = int(kernel_size)
+
+    def __call__(self, x):
+        pad = self.kernel_size // 2
+        padded = jnp.pad(
+            x.astype(REAL_DTYPE),
+            ((0, 0), (pad, pad), (pad, pad)),
+            mode="wrap",
+        )
+        value = jax.lax.conv_general_dilated(
+            padded[None],
+            self.weight,
+            window_strides=(1, 1),
+            padding="VALID",
+            dimension_numbers=("NCHW", "OIHW", "NCHW"),
+        )[0]
+        return value + self.bias
+
+
 class SpectralConv2d(eqx.Module):
     """Dense Fourier operator over positive and negative meridional modes.
 
@@ -126,10 +164,12 @@ class SpectralConv2d(eqx.Module):
 class FourierBlock(eqx.Module):
     spectral: SpectralConv2d
     pointwise: PointwiseLinear
+    local: PeriodicConv2d | None
     activate: bool = eqx.field(static=True)
 
     def __init__(
-        self, width, modes_x, modes_y, *, key, mixed_precision, activate
+        self, width, modes_x, modes_y, *, key, mixed_precision, activate,
+        local_kernel_size=0,
     ):
         spectral_key, pointwise_key = jax.random.split(key)
         self.spectral = SpectralConv2d(
@@ -138,10 +178,17 @@ class FourierBlock(eqx.Module):
         self.pointwise = PointwiseLinear(
             width, width, key=pointwise_key, mixed_precision=mixed_precision
         )
+        self.local = (
+            PeriodicConv2d(width, local_kernel_size)
+            if local_kernel_size else None
+        )
         self.activate = bool(activate)
 
     def __call__(self, x):
-        x = self.spectral(x) + self.pointwise(x)
+        block_input = x
+        x = self.spectral(block_input) + self.pointwise(block_input)
+        if self.local is not None:
+            x = x + self.local(block_input)
         return jax.nn.gelu(x) if self.activate else x
 
 
@@ -160,6 +207,7 @@ class FNO2d(eqx.Module):
     n_blocks: int = eqx.field(static=True)
     projection_width: int = eqx.field(static=True)
     mixed_precision: bool = eqx.field(static=True)
+    local_kernel_size: int = eqx.field(static=True)
 
     def __init__(
         self,
@@ -171,9 +219,12 @@ class FNO2d(eqx.Module):
         modes_y=16,
         n_blocks=4,
         projection_width=32,
+        local_kernel_size=0,
         mixed_precision=MIXED_PRECISION,
         key,
     ):
+        if local_kernel_size not in (0, 3):
+            raise ValueError("FNO2d local_kernel_size must be 0 or 3")
         keys = iter(jax.random.split(key, n_blocks + 3))
         self.lift = PointwiseLinear(
             in_channels, width, key=next(keys),
@@ -184,6 +235,7 @@ class FNO2d(eqx.Module):
                 width, modes_x, modes_y, key=next(keys),
                 mixed_precision=mixed_precision,
                 activate=index < n_blocks - 1,
+                local_kernel_size=local_kernel_size,
             )
             for index in range(n_blocks)
         )
@@ -203,6 +255,7 @@ class FNO2d(eqx.Module):
         self.n_blocks = int(n_blocks)
         self.projection_width = int(projection_width)
         self.mixed_precision = bool(mixed_precision)
+        self.local_kernel_size = int(local_kernel_size)
 
     def __call__(self, x):
         x = self.lift(x)
@@ -213,7 +266,10 @@ class FNO2d(eqx.Module):
 
     def config(self):
         return {
-            "architecture": "standard_fno2d",
+            "architecture": (
+                "fno2d_local3x3"
+                if self.local_kernel_size == 3 else "standard_fno2d"
+            ),
             "in_channels": self.in_channels,
             "out_channels": self.out_channels,
             "width": self.width,
@@ -221,9 +277,13 @@ class FNO2d(eqx.Module):
             "modes_y": self.modes_y,
             "n_blocks": self.n_blocks,
             "projection_width": self.projection_width,
+            "local_kernel_size": self.local_kernel_size,
             "mixed_precision_pointwise": self.mixed_precision,
             "spectral_precision": "complex128" if jax.config.x64_enabled else "complex64",
-            "local_residual": "pointwise_1x1",
+            "local_residual": (
+                "pointwise_1x1+periodic_3x3"
+                if self.local_kernel_size == 3 else "pointwise_1x1"
+            ),
             "last_fourier_block_activation": False,
             "coordinate_channels": False,
         }
@@ -272,6 +332,7 @@ def load_fno(checkpoint, config_path=None):
         modes_y=config["modes_y"],
         n_blocks=config["n_blocks"],
         projection_width=config["projection_width"],
+        local_kernel_size=config.get("local_kernel_size", 0),
         mixed_precision=config["mixed_precision_pointwise"],
         key=jax.random.PRNGKey(0),
     )

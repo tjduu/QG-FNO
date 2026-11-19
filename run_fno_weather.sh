@@ -13,7 +13,18 @@ MODE="$1"
 shift
 
 TIMESTAMP="$(date '+%Y%m%d_%H%M%S')"
-VARIANT="${MODE}_fno"
+FNO_FLAVOR="${QG_FNO_FLAVOR:-standard}"
+case "$FNO_FLAVOR" in
+    standard) VARIANT="${MODE}_fno" ;;
+    local3x3)
+        if [[ "$MODE" != "deterministic" ]]; then
+            echo "The local3x3 trial is currently configured for deterministic training only." >&2
+            exit 2
+        fi
+        VARIANT="deterministic_fno_local"
+        ;;
+    *) echo "Unknown QG_FNO_FLAVOR: $FNO_FLAVOR" >&2; exit 2 ;;
+esac
 LOSS_FN="l2"
 if [[ "$MODE" == "stochastic" ]]; then
     LOSS_FN="energy"
@@ -161,7 +172,11 @@ trap write_timings EXIT
 echo "Standard FNO online QG weather pipeline"
 echo "Mode: $MODE"
 echo "Variant: $VARIANT"
-echo "Architecture: width=12, modes=16x16, blocks=4, pointwise 1x1 residual"
+if [[ "$FNO_FLAVOR" == "local3x3" ]]; then
+    echo "Architecture: width=12, modes=16x16, blocks=4, pointwise 1x1 + periodic 3x3 residual"
+else
+    echo "Architecture: width=12, modes=16x16, blocks=4, pointwise 1x1 residual"
+fi
 echo "Workspace: $WORKSPACE_DIR"
 echo "Data: $DATA_DIR"
 echo "Selected physical GPU: $GPU_ID"
@@ -219,7 +234,8 @@ run_stage checkpoint_validation "FNO checkpoint and loss validation" \
 run_stage weather "Thirty-day $MODE FNO weather forecasts" \
     python -u scripts/eval/weather_runs.py
 run_stage forecast_validation "FNO forecast artifact validation" \
-    python -u scripts/validate_fno_weather.py --variant "$VARIANT"
+    python -u scripts/validate_fno_weather.py --variant "$VARIANT" \
+    --stability-report "$WORKSPACE_DIR/scores/forecast_stability.csv"
 
 if [[ "$MODE" == "deterministic" ]]; then
     SCORE_FILE="$WORKSPACE_DIR/scores/deterministic_fno_l2_by_day.csv"

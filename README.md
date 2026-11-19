@@ -38,6 +38,12 @@ bash run_deterministic_fno_weather.sh \
   --data-dir "$PWD/data_32bit" \
   --workspace "$HOME/qg-runs/deterministic_fno_weather_new"
 
+# Controlled second FNO trial: the standard Fourier and pointwise branches
+# are unchanged, with one zero-initialized periodic 3x3 branch added per block.
+bash run_deterministic_fno_local_weather.sh \
+  --data-dir "$PWD/data_32bit" \
+  --workspace "$HOME/qg-runs/deterministic_fno_local_weather_new"
+
 bash run_stochastic_fno_weather.sh \
   --data-dir "$PWD/data_32bit" \
   --workspace "$HOME/qg-runs/stochastic_fno_weather_new"
@@ -55,10 +61,24 @@ The launchers first run a model/data preflight and a one-batch 360-step memory
 probe. Add `--skip-memory-probe` only after the same configuration has already
 passed on the target GPU.
 
-The reserved follow-up design, to use only if the strict FNO cannot represent
-the small-scale closure adequately, is to replace each 1x1 residual with a
-periodic 3x3 local convolution. It is intentionally not part of the baseline,
-so the first comparison remains a standard FNO-versus-CNN comparison.
+The controlled follow-up keeps the spectral and 1x1 paths unchanged and adds
+one FP32 periodic 3x3 branch per Fourier block. The added kernels start at
+zero, so the initial forward map is exactly the standard FNO; training can
+then learn local spatial corrections. It has 596,198 real parameters. The
+separate `deterministic_fno_local` variant and workspace preserve the standard
+FNO as the baseline.
+
+### Recorded deterministic FNO trials
+
+The first standard-FNO trial used commit `b07c91b`, 590,966 parameters,
+four blocks, width 12, 16x16 modes, a pointwise 1x1 residual, no coordinate
+channels, and the unchanged nine-stage online curriculum. Training took
+1,807 seconds on one RTX A6000. Its 30-day checkpoint was finite for all 50
+weather cases and had day-30 mean L2 `1.5187885e-4`. The matched CNN result was
+`1.0904165e-4`. The standard FNO was therefore 30.2% faster to train but had
+39.3% higher day-30 error. Its two-hour checkpoint was unstable in 20 of 50
+30-day forecasts. These results remain the frozen Trial 1 baseline for the
+local-branch ablation.
 
 ## A6000 quick test
 

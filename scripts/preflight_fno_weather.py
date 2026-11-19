@@ -51,7 +51,11 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--variant",
-        choices=("deterministic_fno", "stochastic_fno"),
+        choices=(
+            "deterministic_fno",
+            "deterministic_fno_local",
+            "stochastic_fno",
+        ),
         required=True,
     )
     parser.add_argument("--output", type=Path, required=True)
@@ -115,7 +119,11 @@ def main():
         )
 
     input_channels = 2 if is_deterministic else 4
-    model = FNO2d(input_channels, key=jax.random.PRNGKey(1))
+    model = FNO2d(
+        input_channels,
+        local_kernel_size=config.get("fno_local_kernel_size", 0),
+        key=jax.random.PRNGKey(1),
+    )
     parameter_count = real_parameter_count(model)
     if not 500_000 <= parameter_count <= 800_000:
         raise RuntimeError(f"Unexpected FNO parameter count: {parameter_count}")

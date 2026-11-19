@@ -5,6 +5,7 @@ Defines the closure variants used throughout the codebase:
 - deterministic: deterministic Markovian closure
 - stochastic: stochastic Markovian closure
 - deterministic_fno: deterministic standard Fourier neural operator
+- deterministic_fno_local: deterministic FNO with a periodic local branch
 - stochastic_fno: stochastic standard Fourier neural operator
 """
 
@@ -37,6 +38,15 @@ CLOSURE_VARIANTS = {
         "loss_fn": "l2",
         "architecture": "fno",
         "display_name": "Deterministic FNO",
+        "fno_local_kernel_size": 0,
+    },
+    "deterministic_fno_local": {
+        "dir_name": "deterministic_fno_local",
+        "is_deterministic": True,
+        "loss_fn": "l2",
+        "architecture": "fno",
+        "display_name": "Deterministic FNO + local 3x3",
+        "fno_local_kernel_size": 3,
     },
     "stochastic_fno": {
         "dir_name": "stochastic_fno",
@@ -44,6 +54,7 @@ CLOSURE_VARIANTS = {
         "loss_fn": "energy",
         "architecture": "fno",
         "display_name": "Stochastic FNO",
+        "fno_local_kernel_size": 0,
     },
 }
 

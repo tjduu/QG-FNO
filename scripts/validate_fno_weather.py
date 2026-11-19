@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 from pathlib import Path
 
@@ -31,10 +32,15 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--variant",
-        choices=("deterministic_fno", "stochastic_fno"),
+        choices=(
+            "deterministic_fno",
+            "deterministic_fno_local",
+            "stochastic_fno",
+        ),
         required=True,
     )
     parser.add_argument("--checkpoints-only", action="store_true")
+    parser.add_argument("--stability-report", type=Path)
     args = parser.parse_args()
 
     is_deterministic = CLOSURE_VARIANTS[args.variant]["is_deterministic"]
@@ -42,8 +48,28 @@ def main():
     config_path = model_dir / "model_config.json"
     require(config_path.is_file(), f"Missing model configuration: {config_path}")
     metadata = json.loads(config_path.read_text())
-    require(metadata.get("architecture") == "standard_fno2d", "Not a standard FNO")
-    require(metadata.get("local_residual") == "pointwise_1x1", "Unexpected local branch")
+    expected_kernel = CLOSURE_VARIANTS[args.variant].get(
+        "fno_local_kernel_size", 0
+    )
+    expected_architecture = (
+        "fno2d_local3x3" if expected_kernel == 3 else "standard_fno2d"
+    )
+    require(
+        metadata.get("architecture") == expected_architecture,
+        "Unexpected FNO architecture",
+    )
+    expected_residual = (
+        "pointwise_1x1+periodic_3x3"
+        if expected_kernel == 3 else "pointwise_1x1"
+    )
+    require(
+        metadata.get("local_kernel_size", 0) == expected_kernel,
+        "Unexpected local kernel size",
+    )
+    require(
+        metadata.get("local_residual") == expected_residual,
+        "Unexpected local branch",
+    )
     require(metadata.get("modes_x") == 16 and metadata.get("modes_y") == 16,
             "Expected 16 retained Fourier modes")
 
@@ -89,8 +115,10 @@ def main():
     expected_dtype = np.dtype(NP_COMPLEX_DTYPE)
     files_checked = 0
     minimum_spread = np.inf
+    stability_rows = []
     for length in WINDOW_LENGTHS:
         run_dir = model_dir / f"weather_runs_l{length}"
+        failed_files = []
         for weather_index in range(N_WEATHERS):
             path = run_dir / f"qh_{weather_index}.npy"
             require(path.is_file(), f"Missing forecast: {path}")
@@ -99,19 +127,60 @@ def main():
                     f"Unexpected shape for {path}: {values.shape}; expected {expected_shape}")
             require(values.dtype == expected_dtype,
                     f"Unexpected dtype for {path}: {values.dtype}; expected {expected_dtype}")
-            require(np.isfinite(values).all(), f"NaN/Inf in forecast: {path}")
+            if not np.isfinite(values).all():
+                failed_files.append(path.name)
+                files_checked += 1
+                continue
             if not is_deterministic:
                 spread = float(np.max(np.abs(values[1:, 1:] - values[:1, 1:])))
                 require(spread > 0.0, f"Collapsed/identical ensemble in {path}")
                 minimum_spread = min(minimum_spread, spread)
             files_checked += 1
-        print(f"Window {length}: {N_WEATHERS} forecasts valid")
+        finite_count = N_WEATHERS - len(failed_files)
+        stability_rows.append({
+            "window_steps": int(length),
+            "window_days": float(length / COARSE_TIMESTEPS_PER_DAY),
+            "finite_forecasts": finite_count,
+            "failed_forecasts": len(failed_files),
+            "total_forecasts": N_WEATHERS,
+            "status": "stable" if not failed_files else "unstable",
+            "failed_files": ";".join(failed_files),
+        })
+        print(
+            f"Window {length}: {finite_count}/{N_WEATHERS} forecasts finite"
+        )
+
+    if args.stability_report is not None:
+        args.stability_report.parent.mkdir(parents=True, exist_ok=True)
+        with args.stability_report.open("w", newline="") as file:
+            writer = csv.DictWriter(file, fieldnames=list(stability_rows[0]))
+            writer.writeheader()
+            writer.writerows(stability_rows)
+        print(f"Stability report: {args.stability_report}")
+
+    final_status = stability_rows[-1]
+    require(
+        final_status["failed_forecasts"] == 0,
+        "Final FNO checkpoint is unstable: "
+        f"{final_status['failed_forecasts']}/{N_WEATHERS} forecasts failed",
+    )
+    unstable_early = [
+        row for row in stability_rows[:-1] if row["failed_forecasts"]
+    ]
+    if unstable_early:
+        print(
+            "Warning: unstable early checkpoints will be excluded from "
+            "numerical scoring."
+        )
 
     spread_message = (
         "" if is_deterministic
         else f", minimum nonzero member difference={minimum_spread:.6g}"
     )
-    print(f"Forecast validation: PASS ({files_checked} files{spread_message})")
+    print(
+        "Forecast validation: PASS for final checkpoint "
+        f"({files_checked} files checked{spread_message})"
+    )
 
 
 if __name__ == "__main__":

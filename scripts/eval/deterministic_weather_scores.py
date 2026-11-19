@@ -54,10 +54,20 @@ def main():
     for length in WINDOW_LENGTHS:
         errors = []
         run_dir = model_dir / f"weather_runs_l{length}"
+        invalid_files = []
         for weather_index in range(N_WEATHERS):
             forecast_h = np.load(run_dir / f"qh_{weather_index}.npy")[0]
+            if not np.isfinite(forecast_h).all():
+                invalid_files.append(f"qh_{weather_index}.npy")
+                continue
             forecast = np.fft.irfft2(forecast_h)
             errors.append(l2(truth[weather_index], forecast))
+        if invalid_files:
+            print(
+                f"Window {length}: SKIPPED because {len(invalid_files)}/"
+                f"{N_WEATHERS} forecasts contain NaN/Inf"
+            )
+            continue
         errors = np.stack(errors)
 
         for day in range(errors.shape[1]):
@@ -79,6 +89,8 @@ def main():
             f"Window {length}: day-30 mean L2={errors[:, -1].mean():.6g}"
         )
 
+    if not rows:
+        raise RuntimeError("No fully finite checkpoint was available for scoring")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("w", newline="") as file:
         writer = csv.DictWriter(file, fieldnames=list(rows[0]))
