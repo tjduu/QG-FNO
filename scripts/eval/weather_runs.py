@@ -43,6 +43,7 @@ ALL_MODELS = [
     ("stochastic", False),
     ("deterministic_fno", True),
     ("deterministic_fno_local", True),
+    ("deterministic_fno_m28w7", True),
     ("stochastic_fno", False),
 ]
 requested_models = {

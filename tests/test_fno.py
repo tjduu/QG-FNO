@@ -50,6 +50,19 @@ def test_fno_variants_are_registered():
         "display_name": "Deterministic FNO + local 3x3",
         "fno_local_kernel_size": 3,
     }
+    assert CLOSURE_VARIANTS["deterministic_fno_m28w7"] == {
+        "dir_name": "deterministic_fno_m28w7",
+        "is_deterministic": True,
+        "loss_fn": "l2",
+        "architecture": "fno",
+        "display_name": "Deterministic FNO (28 modes, width 7)",
+        "fno_width": 7,
+        "fno_modes_x": 28,
+        "fno_modes_y": 28,
+        "fno_n_blocks": 4,
+        "fno_projection_width": 32,
+        "fno_local_kernel_size": 0,
+    }
     assert CLOSURE_VARIANTS["stochastic_fno"]["loss_fn"] == "energy"
     assert not CLOSURE_VARIANTS["stochastic_fno"]["is_deterministic"]
 
@@ -70,6 +83,29 @@ def test_fno_shape_dtype_parameter_count_and_config():
     assert deterministic.config()["last_fourier_block_activation"] is False
     assert deterministic.config()["coordinate_channels"] is False
     assert deterministic.blocks[0].spectral.weight_pos_real.dtype == jnp.float32
+
+
+def test_m28w7_fno_parameter_count_and_config():
+    config = CLOSURE_VARIANTS["deterministic_fno_m28w7"]
+    model = FNO2d(
+        2,
+        width=config["fno_width"],
+        modes_x=config["fno_modes_x"],
+        modes_y=config["fno_modes_y"],
+        n_blocks=config["fno_n_blocks"],
+        projection_width=config["fno_projection_width"],
+        local_kernel_size=config["fno_local_kernel_size"],
+        mixed_precision=False,
+        key=jax.random.PRNGKey(8),
+    )
+
+    assert real_parameter_count(model) == 615_223
+    assert model.config()["architecture"] == "standard_fno2d"
+    assert model.config()["width"] == 7
+    assert model.config()["modes_x"] == 28
+    assert model.config()["modes_y"] == 28
+    assert model.config()["n_blocks"] == 4
+    assert model.config()["local_kernel_size"] == 0
 
 
 def test_local_branch_is_zero_initialised_trainable_and_size_matched():

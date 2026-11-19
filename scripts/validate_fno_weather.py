@@ -35,6 +35,7 @@ def main():
         choices=(
             "deterministic_fno",
             "deterministic_fno_local",
+            "deterministic_fno_m28w7",
             "stochastic_fno",
         ),
         required=True,
@@ -48,9 +49,13 @@ def main():
     config_path = model_dir / "model_config.json"
     require(config_path.is_file(), f"Missing model configuration: {config_path}")
     metadata = json.loads(config_path.read_text())
-    expected_kernel = CLOSURE_VARIANTS[args.variant].get(
-        "fno_local_kernel_size", 0
-    )
+    variant_config = CLOSURE_VARIANTS[args.variant]
+    expected_kernel = variant_config.get("fno_local_kernel_size", 0)
+    expected_width = variant_config.get("fno_width", 12)
+    expected_modes_x = variant_config.get("fno_modes_x", 16)
+    expected_modes_y = variant_config.get("fno_modes_y", 16)
+    expected_blocks = variant_config.get("fno_n_blocks", 4)
+    expected_projection = variant_config.get("fno_projection_width", 32)
     expected_architecture = (
         "fno2d_local3x3" if expected_kernel == 3 else "standard_fno2d"
     )
@@ -70,8 +75,17 @@ def main():
         metadata.get("local_residual") == expected_residual,
         "Unexpected local branch",
     )
-    require(metadata.get("modes_x") == 16 and metadata.get("modes_y") == 16,
-            "Expected 16 retained Fourier modes")
+    require(metadata.get("width") == expected_width,
+            f"Expected FNO width {expected_width}")
+    require(
+        metadata.get("modes_x") == expected_modes_x
+        and metadata.get("modes_y") == expected_modes_y,
+        f"Expected retained Fourier modes {expected_modes_y}x{expected_modes_x}",
+    )
+    require(metadata.get("n_blocks") == expected_blocks,
+            f"Expected {expected_blocks} FNO blocks")
+    require(metadata.get("projection_width") == expected_projection,
+            f"Expected projection width {expected_projection}")
 
     expected_count = None
     for length in WINDOW_LENGTHS:

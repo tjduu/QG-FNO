@@ -113,11 +113,11 @@ elif architecture == "fno":
     nn_1 = FNO2d(
         input_channels_1,
         2,
-        width=12,
-        modes_x=16,
-        modes_y=16,
-        n_blocks=4,
-        projection_width=32,
+        width=closure_config.get("fno_width", 12),
+        modes_x=closure_config.get("fno_modes_x", 16),
+        modes_y=closure_config.get("fno_modes_y", 16),
+        n_blocks=closure_config.get("fno_n_blocks", 4),
+        projection_width=closure_config.get("fno_projection_width", 32),
         local_kernel_size=closure_config.get("fno_local_kernel_size", 0),
         key=jax.random.PRNGKey(1),
     )

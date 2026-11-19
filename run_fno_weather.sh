@@ -16,6 +16,13 @@ TIMESTAMP="$(date '+%Y%m%d_%H%M%S')"
 FNO_FLAVOR="${QG_FNO_FLAVOR:-standard}"
 case "$FNO_FLAVOR" in
     standard) VARIANT="${MODE}_fno" ;;
+    m28w7)
+        if [[ "$MODE" != "deterministic" ]]; then
+            echo "The m28w7 trial is currently configured for deterministic training only." >&2
+            exit 2
+        fi
+        VARIANT="deterministic_fno_m28w7"
+        ;;
     local3x3)
         if [[ "$MODE" != "deterministic" ]]; then
             echo "The local3x3 trial is currently configured for deterministic training only." >&2
@@ -174,6 +181,8 @@ echo "Mode: $MODE"
 echo "Variant: $VARIANT"
 if [[ "$FNO_FLAVOR" == "local3x3" ]]; then
     echo "Architecture: width=12, modes=16x16, blocks=4, pointwise 1x1 + periodic 3x3 residual"
+elif [[ "$FNO_FLAVOR" == "m28w7" ]]; then
+    echo "Architecture: width=7, modes=28x28, blocks=4, pointwise 1x1 residual"
 else
     echo "Architecture: width=12, modes=16x16, blocks=4, pointwise 1x1 residual"
 fi

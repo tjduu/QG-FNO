@@ -54,6 +54,7 @@ def main():
         choices=(
             "deterministic_fno",
             "deterministic_fno_local",
+            "deterministic_fno_m28w7",
             "stochastic_fno",
         ),
         required=True,
@@ -121,6 +122,11 @@ def main():
     input_channels = 2 if is_deterministic else 4
     model = FNO2d(
         input_channels,
+        width=config.get("fno_width", 12),
+        modes_x=config.get("fno_modes_x", 16),
+        modes_y=config.get("fno_modes_y", 16),
+        n_blocks=config.get("fno_n_blocks", 4),
+        projection_width=config.get("fno_projection_width", 32),
         local_kernel_size=config.get("fno_local_kernel_size", 0),
         key=jax.random.PRNGKey(1),
     )

@@ -44,6 +44,12 @@ bash run_deterministic_fno_local_weather.sh \
   --data-dir "$PWD/data_32bit" \
   --workspace "$HOME/qg-runs/deterministic_fno_local_weather_new"
 
+# Controlled third FNO trial: broader spectral coverage, closely matched to
+# the CNN parameter count, without the local 3x3 branch.
+bash run_deterministic_fno_m28w7_weather.sh \
+  --data-dir "$PWD/data_32bit" \
+  --workspace "$HOME/qg-runs/deterministic_fno_m28w7_weather_new"
+
 bash run_stochastic_fno_weather.sh \
   --data-dir "$PWD/data_32bit" \
   --workspace "$HOME/qg-runs/stochastic_fno_weather_new"
@@ -68,6 +74,13 @@ then learn local spatial corrections. It has 596,198 real parameters. The
 separate `deterministic_fno_local` variant and workspace preserve the standard
 FNO as the baseline.
 
+The third deterministic trial remains a standard FNO but reallocates capacity
+to 28 retained modes in each direction with width 7. It retains four Fourier
+blocks, projection width 32, the pointwise 1x1 residual, and no coordinate or
+local-convolution branch. It has 615,223 real parameters, within 1.3% of the
+623,256-parameter CNN. The separate `deterministic_fno_m28w7` variant and
+workspace preserve both earlier FNO trials.
+
 ### Recorded deterministic FNO trials
 
 The first standard-FNO trial used commit `b07c91b`, 590,966 parameters,
@@ -79,6 +92,15 @@ weather cases and had day-30 mean L2 `1.5187885e-4`. The matched CNN result was
 39.3% higher day-30 error. Its two-hour checkpoint was unstable in 20 of 50
 30-day forecasts. These results remain the frozen Trial 1 baseline for the
 local-branch ablation.
+
+The second local-branch trial used commit `3f62f1a`, 596,198 parameters, and
+the same curriculum. Its 30-day checkpoint was finite for all 50 cases and
+had day-30 mean L2 `1.8046685e-4`, 18.8% higher than Trial 1 and 65.5% higher
+than the matched CNN. Its two-hour checkpoint was unstable in all 50 cases.
+These results remain the frozen Trial 2 local-branch ablation. Trial 3 changes
+only the standard-FNO mode/width allocation to 28 modes and width 7; all data,
+online windows, solver precision, optimizer procedure, forecasts, and scores
+remain unchanged.
 
 ## A6000 quick test
 
