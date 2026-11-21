@@ -214,3 +214,33 @@ and the selected-model comparison. `evaluation_manifest.json` records every
 input, split, metric convention, and normalization. Because there is only one
 truth trajectory per initial condition, the output evaluates forecast
 distributions but deliberately does not claim conditional ensemble calibration.
+
+## Deterministic failure atlas
+
+The failure-atlas pipeline compares the frozen 30-day (`l360`) checkpoints of
+the CNN, standard FNO, 28-mode width-7 FNO, and local-branch FNO against a
+no-closure reference. It performs no retraining and never writes into the
+supplied model workspaces. By default it generates 50 independent 90-day
+forecasts, with initial conditions separated by the full 90-day lead:
+
+```bash
+bash run_deterministic_failure_atlas.sh \
+  --data-dir "$PWD/data_32bit" \
+  --cnn-workspace "$HOME/qg-runs/deterministic_weather_new" \
+  --standard-fno-workspace "$HOME/qg-runs/deterministic_fno_weather_new" \
+  --m28w7-workspace "$HOME/qg-runs/deterministic_fno_m28w7_weather_new" \
+  --local-fno-workspace "$HOME/qg-runs/deterministic_fno_local_weather_new" \
+  --output-dir "$HOME/qg-runs/deterministic_failure_atlas_90d" \
+  --gpus 0,1
+```
+
+The weather-break definition is the first of three consecutive daily outputs
+with pattern correlation below 0.6 and climatology-normalized RMSE above 1.
+Numerical failure is kept separate. Potential vorticity, streamfunction, and
+velocity skill are resolved by layer and spatial scale. Per-wavenumber phase
+coherence and power error show where spectral information is lost, while EKE,
+PV variance, and near-cutoff energy diagnose physical drift after event-level
+predictability is lost. Outputs include five figures, daily summaries,
+case-level break horizons, wavenumber diagnostics, physical diagnostics, a
+manifest, and a plain-language Markdown summary. Use `--skip-forecasts` to
+rerun scoring after a completed forecast stage without regenerating arrays.
