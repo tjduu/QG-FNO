@@ -36,6 +36,8 @@ def main():
             "deterministic_fno",
             "deterministic_fno_local",
             "deterministic_fno_m28w7",
+            "deterministic_fno_m32w12",
+            "deterministic_fno_m16w24",
             "stochastic_fno",
         ),
         required=True,
@@ -95,7 +97,7 @@ def main():
         count = real_parameter_count(model)
         expected_count = count if expected_count is None else expected_count
         require(count == expected_count, f"Parameter count changed in {path}")
-    require(500_000 <= expected_count <= 800_000,
+    require(500_000 <= expected_count <= 3_000_000,
             f"Unexpected FNO parameter count: {expected_count}")
     print(f"Loaded all FNO checkpoints; parameters={expected_count:,}")
 

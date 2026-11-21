@@ -51,6 +51,18 @@ bash run_deterministic_fno_m28w7_weather.sh \
   --workspace "$HOME/qg-runs/deterministic_fno_m28w7_weather_new" \
   --gpus 0,1
 
+# Matched large-model comparison: more retained scales (32 modes).
+bash run_deterministic_fno_m32w12_weather.sh \
+  --data-dir "$PWD/data_32bit" \
+  --workspace "$HOME/qg-runs/deterministic_fno_m32w12_weather_new" \
+  --gpu 0
+
+# Matched large-model comparison: more channel capacity (width 24).
+bash run_deterministic_fno_m16w24_weather.sh \
+  --data-dir "$PWD/data_32bit" \
+  --workspace "$HOME/qg-runs/deterministic_fno_m16w24_weather_new" \
+  --gpu 0
+
 bash run_stochastic_fno_weather.sh \
   --data-dir "$PWD/data_32bit" \
   --workspace "$HOME/qg-runs/stochastic_fno_weather_new"
@@ -111,6 +123,17 @@ These results remain the frozen Trial 2 local-branch ablation. Trial 3 changes
 only the standard-FNO mode/width allocation to 28 modes and width 7; all data,
 online windows, solver precision, optimizer procedure, forecasts, and scores
 remain unchanged.
+
+The two large standard-FNO trials form a controlled capacity-allocation test.
+`deterministic_fno_m32w12` retains 32 modes in each direction at width 12 and
+has 2,360,438 real parameters. `deterministic_fno_m16w24` retains the original
+16 modes at width 24 and has 2,362,634 real parameters. Both use four blocks,
+projection width 32, the pointwise 1x1 residual, and no local branch. Their
+parameter counts differ by only 2,196 (0.093%), so the comparison primarily
+tests broader spectral coverage against wider channel mixing. The loss, data,
+online curriculum, optimizer procedure, mixed precision, global batch size,
+forecast cases, and scoring are identical to the preceding deterministic FNO
+trials.
 
 ## A6000 quick test
 

@@ -23,6 +23,20 @@ case "$FNO_FLAVOR" in
         fi
         VARIANT="deterministic_fno_m28w7"
         ;;
+    m32w12)
+        if [[ "$MODE" != "deterministic" ]]; then
+            echo "The m32w12 trial is currently configured for deterministic training only." >&2
+            exit 2
+        fi
+        VARIANT="deterministic_fno_m32w12"
+        ;;
+    m16w24)
+        if [[ "$MODE" != "deterministic" ]]; then
+            echo "The m16w24 trial is currently configured for deterministic training only." >&2
+            exit 2
+        fi
+        VARIANT="deterministic_fno_m16w24"
+        ;;
     local3x3)
         if [[ "$MODE" != "deterministic" ]]; then
             echo "The local3x3 trial is currently configured for deterministic training only." >&2
@@ -196,6 +210,10 @@ if [[ "$FNO_FLAVOR" == "local3x3" ]]; then
     echo "Architecture: width=12, modes=16x16, blocks=4, pointwise 1x1 + periodic 3x3 residual"
 elif [[ "$FNO_FLAVOR" == "m28w7" ]]; then
     echo "Architecture: width=7, modes=28x28, blocks=4, pointwise 1x1 residual"
+elif [[ "$FNO_FLAVOR" == "m32w12" ]]; then
+    echo "Architecture: width=12, modes=32x32, blocks=4, pointwise 1x1 residual"
+elif [[ "$FNO_FLAVOR" == "m16w24" ]]; then
+    echo "Architecture: width=24, modes=16x16, blocks=4, pointwise 1x1 residual"
 else
     echo "Architecture: width=12, modes=16x16, blocks=4, pointwise 1x1 residual"
 fi

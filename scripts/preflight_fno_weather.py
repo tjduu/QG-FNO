@@ -55,6 +55,8 @@ def main():
             "deterministic_fno",
             "deterministic_fno_local",
             "deterministic_fno_m28w7",
+            "deterministic_fno_m32w12",
+            "deterministic_fno_m16w24",
             "stochastic_fno",
         ),
         required=True,
@@ -139,7 +141,7 @@ def main():
         key=jax.random.PRNGKey(1),
     )
     parameter_count = real_parameter_count(model)
-    if not 500_000 <= parameter_count <= 800_000:
+    if not 500_000 <= parameter_count <= 3_000_000:
         raise RuntimeError(f"Unexpected FNO parameter count: {parameter_count}")
     sample = jnp.zeros(
         (1, input_channels, COARSE_RESOLUTION, COARSE_RESOLUTION),

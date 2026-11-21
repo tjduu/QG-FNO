@@ -63,6 +63,32 @@ def test_fno_variants_are_registered():
         "fno_projection_width": 32,
         "fno_local_kernel_size": 0,
     }
+    assert CLOSURE_VARIANTS["deterministic_fno_m32w12"] == {
+        "dir_name": "deterministic_fno_m32w12",
+        "is_deterministic": True,
+        "loss_fn": "l2",
+        "architecture": "fno",
+        "display_name": "Deterministic FNO (32 modes, width 12)",
+        "fno_width": 12,
+        "fno_modes_x": 32,
+        "fno_modes_y": 32,
+        "fno_n_blocks": 4,
+        "fno_projection_width": 32,
+        "fno_local_kernel_size": 0,
+    }
+    assert CLOSURE_VARIANTS["deterministic_fno_m16w24"] == {
+        "dir_name": "deterministic_fno_m16w24",
+        "is_deterministic": True,
+        "loss_fn": "l2",
+        "architecture": "fno",
+        "display_name": "Deterministic FNO (16 modes, width 24)",
+        "fno_width": 24,
+        "fno_modes_x": 16,
+        "fno_modes_y": 16,
+        "fno_n_blocks": 4,
+        "fno_projection_width": 32,
+        "fno_local_kernel_size": 0,
+    }
     assert CLOSURE_VARIANTS["stochastic_fno"]["loss_fn"] == "energy"
     assert not CLOSURE_VARIANTS["stochastic_fno"]["is_deterministic"]
 
@@ -106,6 +132,39 @@ def test_m28w7_fno_parameter_count_and_config():
     assert model.config()["modes_y"] == 28
     assert model.config()["n_blocks"] == 4
     assert model.config()["local_kernel_size"] == 0
+
+
+def test_matched_large_fno_parameter_counts_and_configs():
+    expected = {
+        "deterministic_fno_m32w12": (2_360_438, 12, 32),
+        "deterministic_fno_m16w24": (2_362_634, 24, 16),
+    }
+    inputs = jnp.ones((1, 2, 64, 64), dtype=jnp.float32)
+    for variant, (parameter_count, width, modes) in expected.items():
+        config = CLOSURE_VARIANTS[variant]
+        model = FNO2d(
+            2,
+            width=config["fno_width"],
+            modes_x=config["fno_modes_x"],
+            modes_y=config["fno_modes_y"],
+            n_blocks=config["fno_n_blocks"],
+            projection_width=config["fno_projection_width"],
+            local_kernel_size=config["fno_local_kernel_size"],
+            mixed_precision=False,
+            key=jax.random.PRNGKey(9),
+        )
+
+        assert real_parameter_count(model) == parameter_count
+        assert model.config()["architecture"] == "standard_fno2d"
+        assert model.config()["width"] == width
+        assert model.config()["modes_x"] == modes
+        assert model.config()["modes_y"] == modes
+        assert model.config()["n_blocks"] == 4
+        assert model.config()["local_kernel_size"] == 0
+        outputs = apply_fno(model, inputs)
+        assert outputs.shape == (1, 2, 64, 64)
+        assert outputs.dtype == jnp.float32
+        assert bool(jnp.isfinite(outputs).all())
 
 
 def test_local_branch_is_zero_initialised_trainable_and_size_matched():

@@ -7,6 +7,8 @@ Defines the closure variants used throughout the codebase:
 - deterministic_fno: deterministic standard Fourier neural operator
 - deterministic_fno_local: deterministic FNO with a periodic local branch
 - deterministic_fno_m28w7: deterministic standard FNO with 28 modes and width 7
+- deterministic_fno_m32w12: deterministic standard FNO with 32 modes and width 12
+- deterministic_fno_m16w24: deterministic standard FNO with 16 modes and width 24
 - stochastic_fno: stochastic standard Fourier neural operator
 """
 
@@ -58,6 +60,32 @@ CLOSURE_VARIANTS = {
         "fno_width": 7,
         "fno_modes_x": 28,
         "fno_modes_y": 28,
+        "fno_n_blocks": 4,
+        "fno_projection_width": 32,
+        "fno_local_kernel_size": 0,
+    },
+    "deterministic_fno_m32w12": {
+        "dir_name": "deterministic_fno_m32w12",
+        "is_deterministic": True,
+        "loss_fn": "l2",
+        "architecture": "fno",
+        "display_name": "Deterministic FNO (32 modes, width 12)",
+        "fno_width": 12,
+        "fno_modes_x": 32,
+        "fno_modes_y": 32,
+        "fno_n_blocks": 4,
+        "fno_projection_width": 32,
+        "fno_local_kernel_size": 0,
+    },
+    "deterministic_fno_m16w24": {
+        "dir_name": "deterministic_fno_m16w24",
+        "is_deterministic": True,
+        "loss_fn": "l2",
+        "architecture": "fno",
+        "display_name": "Deterministic FNO (16 modes, width 24)",
+        "fno_width": 24,
+        "fno_modes_x": 16,
+        "fno_modes_y": 16,
         "fno_n_blocks": 4,
         "fno_projection_width": 32,
         "fno_local_kernel_size": 0,
