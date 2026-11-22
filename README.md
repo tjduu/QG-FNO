@@ -66,6 +66,13 @@ bash run_deterministic_fno_m16w24_weather.sh \
 bash run_stochastic_fno_weather.sh \
   --data-dir "$PWD/data_32bit" \
   --workspace "$HOME/qg-runs/stochastic_fno_weather_new"
+
+# Width-24 stochastic FNO, architecture-matched to deterministic m16w24 and
+# training-protocol-matched to the stochastic CNN.
+bash run_stochastic_fno_m16w24_weather.sh \
+  --data-dir "$PWD/data_32bit" \
+  --workspace "$HOME/qg-runs/stochastic_fno_m16w24_weather_new" \
+  --gpus 0,1
 ```
 
 The fair baseline is a standard four-block FNO with width 12, 16 retained
@@ -134,6 +141,17 @@ tests broader spectral coverage against wider channel mixing. The loss, data,
 online curriculum, optimizer procedure, mixed precision, global batch size,
 forecast cases, and scoring are identical to the preceding deterministic FNO
 trials.
+
+The width-24 stochastic variant is the direct probabilistic counterpart of
+`deterministic_fno_m16w24`. It adds two noise-input channels and therefore has
+2,362,682 real parameters, only 48 more than the deterministic model. Its
+stochastic protocol is unchanged from the CNN: four ensemble members train
+the fair energy-score objective, the same nine online rollout windows are
+used, and 20-member ensembles are generated for each of the same 50 weather
+cases. Data, split, scalers, batch size, optimizer schedule, random-forcing
+construction, QG solver, mixed precision, checkpoints, and daily scoring all
+follow the existing shared pipeline. This leaves architecture as the main
+intentional difference between stochastic CNN and stochastic FNO.
 
 ## A6000 quick test
 
@@ -221,6 +239,14 @@ To evaluate the FNO pair with exactly the same calculations, add:
 ```bash
   --deterministic-model deterministic_fno \
   --stochastic-model stochastic_fno
+```
+
+For the architecture-matched width-24 pair, use complete width-24 workspaces
+and replace those model names with:
+
+```bash
+  --deterministic-model deterministic_fno_m16w24 \
+  --stochastic-model stochastic_fno_m16w24
 ```
 
 The first 25 contiguous weather cases select one training horizon separately

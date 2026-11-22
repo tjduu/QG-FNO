@@ -47,6 +47,7 @@ ALL_MODELS = [
     ("deterministic_fno_m32w12", True),
     ("deterministic_fno_m16w24", True),
     ("stochastic_fno", False),
+    ("stochastic_fno_m16w24", False),
 ]
 requested_models = {
     item.strip() for item in os.environ.get(

@@ -10,6 +10,7 @@ Defines the closure variants used throughout the codebase:
 - deterministic_fno_m32w12: deterministic standard FNO with 32 modes and width 12
 - deterministic_fno_m16w24: deterministic standard FNO with 16 modes and width 24
 - stochastic_fno: stochastic standard Fourier neural operator
+- stochastic_fno_m16w24: stochastic standard FNO with 16 modes and width 24
 """
 
 # Model configurations: (directory_name, is_deterministic, loss_function)
@@ -96,6 +97,19 @@ CLOSURE_VARIANTS = {
         "loss_fn": "energy",
         "architecture": "fno",
         "display_name": "Stochastic FNO",
+        "fno_local_kernel_size": 0,
+    },
+    "stochastic_fno_m16w24": {
+        "dir_name": "stochastic_fno_m16w24",
+        "is_deterministic": False,
+        "loss_fn": "energy",
+        "architecture": "fno",
+        "display_name": "Stochastic FNO (16 modes, width 24)",
+        "fno_width": 24,
+        "fno_modes_x": 16,
+        "fno_modes_y": 16,
+        "fno_n_blocks": 4,
+        "fno_projection_width": 32,
         "fno_local_kernel_size": 0,
     },
 }

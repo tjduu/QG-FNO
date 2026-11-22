@@ -39,6 +39,7 @@ def main():
             "deterministic_fno_m32w12",
             "deterministic_fno_m16w24",
             "stochastic_fno",
+            "stochastic_fno_m16w24",
         ),
         required=True,
     )
