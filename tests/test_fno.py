@@ -120,6 +120,20 @@ def test_fno_variants_are_registered():
         "fno_projection_width": 32,
         "fno_local_kernel_size": 0,
     }
+    assert CLOSURE_VARIANTS["stochastic_fno_m16w24_fp32"] == {
+        "dir_name": "stochastic_fno_m16w24_fp32",
+        "is_deterministic": False,
+        "loss_fn": "energy",
+        "architecture": "fno",
+        "display_name": "Stochastic FNO (16 modes, width 24, FP32)",
+        "fno_width": 24,
+        "fno_modes_x": 16,
+        "fno_modes_y": 16,
+        "fno_n_blocks": 4,
+        "fno_projection_width": 32,
+        "fno_local_kernel_size": 0,
+        "fno_mixed_precision": False,
+    }
 
 
 def test_fno_shape_dtype_parameter_count_and_config():
@@ -232,7 +246,7 @@ def test_fp32_width24_is_a_precision_only_ablation():
 
 
 def test_width24_stochastic_fno_shape_and_parameter_count():
-    config = CLOSURE_VARIANTS["stochastic_fno_m16w24"]
+    config = CLOSURE_VARIANTS["stochastic_fno_m16w24_fp32"]
     model = FNO2d(
         4,
         width=config["fno_width"],
@@ -255,6 +269,8 @@ def test_width24_stochastic_fno_shape_and_parameter_count():
     assert outputs.shape == (2, 2, 64, 64)
     assert outputs.dtype == jnp.float32
     assert bool(jnp.isfinite(outputs).all())
+    assert config["fno_mixed_precision"] is False
+    assert model.config()["mixed_precision_pointwise"] is False
 
 
 def test_local_branch_is_zero_initialised_trainable_and_size_matched():

@@ -80,6 +80,13 @@ bash run_stochastic_fno_m16w24_weather.sh \
   --data-dir "$PWD/data_32bit" \
   --workspace "$HOME/qg-runs/stochastic_fno_m16w24_weather_new" \
   --gpus 0,1
+
+# Recommended stochastic FNO trial: same width-24 architecture and stochastic
+# protocol, with FP32 pointwise compute to match the deterministic FP32 trial.
+bash run_stochastic_fno_m16w24_fp32_weather.sh \
+  --data-dir "$PWD/data_32bit" \
+  --workspace "$HOME/qg-runs/stochastic_fno_m16w24_fp32_weather_new" \
+  --gpus 0,1
 ```
 
 The fair baseline is a standard four-block FNO with width 12, 16 retained
@@ -167,6 +174,14 @@ cases. Data, split, scalers, batch size, optimizer schedule, random-forcing
 construction, QG solver, mixed precision, checkpoints, and daily scoring all
 follow the existing shared pipeline. This leaves architecture as the main
 intentional difference between stochastic CNN and stochastic FNO.
+
+The recommended `stochastic_fno_m16w24_fp32` trial keeps that stochastic
+protocol and the same 2,362,682 parameters, seed, noise inputs, loss,
+curriculum, optimizer, data, and evaluation cases. It changes only the neural
+pointwise calculations from BF16 to FP32. FFTs and the QG trajectory remain
+complex64/FP32. This makes it the probabilistic counterpart of
+`deterministic_fno_m16w24_fp32` and avoids mixing the stochastic comparison
+with the earlier FNO precision question.
 
 ## A6000 quick test
 
@@ -262,6 +277,13 @@ and replace those model names with:
 ```bash
   --deterministic-model deterministic_fno_m16w24 \
   --stochastic-model stochastic_fno_m16w24
+```
+
+For the recommended precision-controlled pair, use the FP32 workspaces and:
+
+```bash
+  --deterministic-model deterministic_fno_m16w24_fp32 \
+  --stochastic-model stochastic_fno_m16w24_fp32
 ```
 
 The first 25 contiguous weather cases select one training horizon separately

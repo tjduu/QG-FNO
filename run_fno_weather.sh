@@ -34,11 +34,7 @@ case "$FNO_FLAVOR" in
         VARIANT="${MODE}_fno_m16w24"
         ;;
     m16w24fp32)
-        if [[ "$MODE" != "deterministic" ]]; then
-            echo "The m16w24fp32 trial is configured for deterministic training only." >&2
-            exit 2
-        fi
-        VARIANT="deterministic_fno_m16w24_fp32"
+        VARIANT="${MODE}_fno_m16w24_fp32"
         ;;
     local3x3)
         if [[ "$MODE" != "deterministic" ]]; then
