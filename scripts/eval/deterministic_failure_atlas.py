@@ -33,20 +33,28 @@ from qg_closure.analysis.failure_atlas import (
 )
 
 
-MODEL_LABELS = {
+KNOWN_MODEL_LABELS = {
     "no_closure": "No closure",
     "cnn": "CNN",
     "standard_fno": "Standard FNO",
     "m28w7_fno": "FNO m28w7",
     "local_fno": "Local FNO",
+    "m16w24_bf16_fno": "FNO m16w24 BF16",
+    "m16w24_fp32_fno": "FNO m16w24 FP32",
+    "m32w12_fno": "FNO m32w12",
 }
-MODEL_COLOURS = {
+KNOWN_MODEL_COLOURS = {
     "no_closure": "#777777",
     "cnn": "#2868B2",
     "standard_fno": "#6F4E9C",
     "m28w7_fno": "#E17C05",
     "local_fno": "#2A9D6F",
+    "m16w24_bf16_fno": "#D45087",
+    "m16w24_fp32_fno": "#008695",
+    "m32w12_fno": "#A05195",
 }
+MODEL_LABELS = {}
+MODEL_COLOURS = {}
 FIELD_BANDS = tuple(
     [(field, band) for field in ("q", "psi") for band in BAND_NAMES]
     + [("velocity", "full")]
@@ -62,6 +70,30 @@ def parse_args():
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--consecutive-days", type=int, default=3)
     return parser.parse_args()
+
+
+def configure_model_styles(models):
+    """Configure plotting labels and colours from the forecast manifest."""
+    if not models or models[0] != "no_closure":
+        raise ValueError("The first model must be the automatic no_closure control")
+    if len(models) != len(set(models)):
+        raise ValueError(f"Model IDs must be unique: {models}")
+
+    fallback_colours = plt.get_cmap("tab20").colors
+    MODEL_LABELS.clear()
+    MODEL_COLOURS.clear()
+    fallback_index = 0
+    for model in models:
+        MODEL_LABELS[model] = KNOWN_MODEL_LABELS.get(
+            model, model.replace("_", " ").title()
+        )
+        if model in KNOWN_MODEL_COLOURS:
+            MODEL_COLOURS[model] = KNOWN_MODEL_COLOURS[model]
+        else:
+            MODEL_COLOURS[model] = fallback_colours[
+                fallback_index % len(fallback_colours)
+            ]
+            fallback_index += 1
 
 
 def finite_quantiles(values):
@@ -296,7 +328,12 @@ def plot_break_horizons(breaks, lead_days, output):
 
 def plot_wavenumber_heatmaps(wavenumber, lead_days, output):
     models = list(MODEL_LABELS)
-    fig, axes = plt.subplots(len(models), 1, figsize=(11, 12), sharex=True, sharey=True)
+    fig, axes = plt.subplots(
+        len(models), 1,
+        figsize=(11, max(6, 2.2 * len(models))),
+        sharex=True,
+        sharey=True,
+    )
     image = None
     for ax, model in zip(axes, models):
         data = wavenumber[(wavenumber.model == model) & (wavenumber.k <= 32)]
@@ -324,24 +361,46 @@ def plot_wavenumber_heatmaps(wavenumber, lead_days, output):
 
 
 def plot_physical_drift(physical, output):
-    fig, axes = plt.subplots(1, 2, figsize=(12, 4.8), sharex=True)
+    def log_ratio(values):
+        values = np.asarray(values, dtype=np.float64)
+        logged = np.full_like(values, np.nan)
+        positive = values > 0
+        logged[positive] = np.log10(values[positive])
+        return logged
+
+    fig, axes = plt.subplots(2, 2, figsize=(12, 8), sharex=True)
     for ax, metric, title in (
-        (axes[0], "height_weighted_eke_ratio", "Total EKE ratio"),
-        (axes[1], "near_cutoff_eke_fraction_ratio", "Near-cutoff EKE fraction ratio"),
+        (axes[0, 0], "height_weighted_eke_ratio", "Total kinetic energy"),
+        (axes[0, 1], "near_cutoff_eke_fraction_ratio", "Near-cutoff energy fraction"),
+        (axes[1, 0], "upper_pv_variance_ratio", "Upper-layer PV variance"),
+        (axes[1, 1], "lower_pv_variance_ratio", "Lower-layer PV variance"),
     ):
         for model in MODEL_LABELS:
             data = physical[
                 (physical.model == model) & (physical.metric == metric)
             ].sort_values("lead_day")
-            ax.plot(data.lead_day, data["median"], color=MODEL_COLOURS[model], linewidth=2, label=MODEL_LABELS[model])
-            ax.fill_between(data.lead_day, data.p05, data.p95, color=MODEL_COLOURS[model], alpha=0.08, linewidth=0)
-        ax.axhline(1.0, color="black", linestyle="--", linewidth=1)
+            median = log_ratio(data["median"])
+            p05 = log_ratio(data.p05)
+            p95 = log_ratio(data.p95)
+            ax.plot(
+                data.lead_day, median,
+                color=MODEL_COLOURS[model], linewidth=2,
+                label=MODEL_LABELS[model],
+            )
+            ax.fill_between(
+                data.lead_day, p05, p95,
+                color=MODEL_COLOURS[model], alpha=0.08, linewidth=0,
+            )
+        ax.axhline(0.0, color="black", linestyle="--", linewidth=1)
         ax.set_title(title)
         ax.set_xlabel("Forecast lead (days)")
-        ax.set_ylabel("Forecast / truth")
+        ax.set_ylabel("log10(forecast / truth)")
         ax.grid(alpha=0.25)
-    axes[0].legend(frameon=False, fontsize=8)
-    fig.suptitle("Physical drift after trajectories separate", fontweight="bold")
+    axes[0, 0].legend(frameon=False, fontsize=8, ncol=2)
+    fig.suptitle(
+        "Physical-statistics drift after trajectories separate",
+        fontweight="bold",
+    )
     fig.tight_layout()
     fig.savefig(output, dpi=180, bbox_inches="tight")
     plt.close(fig)
@@ -444,8 +503,7 @@ def main():
         raise FileNotFoundError(f"Missing forecast manifest: {manifest_path}")
     manifest = json.loads(manifest_path.read_text())
     models = manifest["models"]
-    if models != list(MODEL_LABELS):
-        raise RuntimeError(f"Unexpected model order: {models}")
+    configure_model_styles(models)
     n_cases = int(manifest["n_cases"])
     lead_days = int(manifest["lead_days"])
     steps_per_day = int(manifest["steps_per_day"])

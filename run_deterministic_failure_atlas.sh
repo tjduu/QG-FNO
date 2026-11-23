@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Read-only evaluation around four frozen deterministic checkpoints.
+# Read-only physical evaluation around any set of frozen deterministic checkpoints.
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 DATA_DIR="${QG_DATA_DIR:-}"
 CNN_WORKSPACE=""
@@ -14,16 +14,21 @@ LEAD_DAYS=90
 N_CASES=50
 CHECKPOINT=360
 SKIP_FORECASTS=0
+MODEL_ARGS=()
 
 usage() {
     cat <<'EOF'
 Usage: bash run_deterministic_failure_atlas.sh [options]
 
-Required:
-  --cnn-workspace DIR           Completed deterministic CNN workspace
-  --standard-fno-workspace DIR  Completed standard-FNO workspace
-  --m28w7-workspace DIR         Completed 28-mode width-7 FNO workspace
-  --local-fno-workspace DIR     Completed local-branch FNO workspace
+Required (repeat once per trained model):
+  --model ID ARCH VARIANT DIR
+      ID       Short unique output name, using lowercase letters, numbers, underscores
+      ARCH     cnn or fno
+      VARIANT  Model subdirectory/checkpoint variant
+      DIR      Completed training workspace containing the l360 checkpoint
+
+The no-closure control is included automatically. Models that did not finish
+training should simply be left out.
 
 Options:
   --data-dir DIR       Data root containing nx1024/ (default: auto-detect)
@@ -38,12 +43,17 @@ Options:
 Example:
   bash run_deterministic_failure_atlas.sh \
     --data-dir "$PWD/data_32bit" \
-    --cnn-workspace "$HOME/qg-runs/deterministic_weather_new" \
-    --standard-fno-workspace "$HOME/qg-runs/deterministic_fno_weather_new" \
-    --m28w7-workspace "$HOME/qg-runs/deterministic_fno_m28w7_weather_new" \
-    --local-fno-workspace "$HOME/qg-runs/deterministic_fno_local_weather_new" \
-    --output-dir "$HOME/qg-runs/deterministic_failure_atlas_90d" \
+    --model cnn cnn deterministic "$HOME/qg-runs/deterministic_weather_new" \
+    --model standard_fno fno deterministic_fno "$HOME/qg-runs/deterministic_fno_weather_new" \
+    --model local_fno fno deterministic_fno_local "$HOME/qg-runs/deterministic_fno_local_weather_new" \
+    --model m28w7_fno fno deterministic_fno_m28w7 "$HOME/qg-runs/deterministic_fno_m28w7_weather_new" \
+    --model m16w24_bf16_fno fno deterministic_fno_m16w24 "$HOME/qg-runs/deterministic_fno_m16w24_weather_new" \
+    --model m16w24_fp32_fno fno deterministic_fno_m16w24_fp32 "$HOME/qg-runs/deterministic_fno_m16w24_fp32_weather_new" \
+    --output-dir "$HOME/qg-runs/deterministic_failure_atlas_all_90d" \
     --gpus 0,1
+
+The older four --*-workspace options remain accepted for compatibility, but
+cannot be mixed with --model.
 EOF
 }
 
@@ -51,6 +61,13 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --data-dir) DATA_DIR="$2"; shift 2 ;;
         --data-dir=*) DATA_DIR="${1#*=}"; shift ;;
+        --model)
+            if [[ $# -lt 5 ]]; then
+                echo "--model requires ID ARCH VARIANT DIR" >&2; exit 2
+            fi
+            MODEL_ARGS+=("--model" "$2" "$3" "$4" "$5")
+            shift 5
+            ;;
         --cnn-workspace) CNN_WORKSPACE="$2"; shift 2 ;;
         --cnn-workspace=*) CNN_WORKSPACE="${1#*=}"; shift ;;
         --standard-fno-workspace) STANDARD_FNO_WORKSPACE="$2"; shift 2 ;;
@@ -87,11 +104,47 @@ if [[ -z "$DATA_DIR" ]] || ! has_reference_data "$DATA_DIR"; then
     echo "Reference data not found; pass --data-dir containing nx1024/." >&2
     exit 2
 fi
-for entry in "CNN:$CNN_WORKSPACE" "standard FNO:$STANDARD_FNO_WORKSPACE" \
-    "m28w7 FNO:$M28W7_WORKSPACE" "local FNO:$LOCAL_FNO_WORKSPACE"; do
-    label="${entry%%:*}"; path="${entry#*:}"
-    if [[ -z "$path" ]] || [[ ! -d "$path" ]]; then
-        echo "Missing $label workspace: $path" >&2; exit 2
+
+legacy_count=0
+for path in "$CNN_WORKSPACE" "$STANDARD_FNO_WORKSPACE" "$M28W7_WORKSPACE" "$LOCAL_FNO_WORKSPACE"; do
+    [[ -n "$path" ]] && legacy_count=$((legacy_count + 1))
+done
+if [[ "${#MODEL_ARGS[@]}" -gt 0 ]] && [[ "$legacy_count" -gt 0 ]]; then
+    echo "Do not mix --model with the legacy --*-workspace options." >&2; exit 2
+fi
+if [[ "${#MODEL_ARGS[@]}" -eq 0 ]]; then
+    if [[ "$legacy_count" -ne 4 ]]; then
+        echo "Pass at least one --model entry (or all four legacy workspace options)." >&2
+        usage >&2
+        exit 2
+    fi
+    MODEL_ARGS=(
+        --model cnn cnn deterministic "$CNN_WORKSPACE"
+        --model standard_fno fno deterministic_fno "$STANDARD_FNO_WORKSPACE"
+        --model m28w7_fno fno deterministic_fno_m28w7 "$M28W7_WORKSPACE"
+        --model local_fno fno deterministic_fno_local "$LOCAL_FNO_WORKSPACE"
+    )
+fi
+
+SEEN_MODEL_IDS=()
+for ((index=0; index<${#MODEL_ARGS[@]}; index+=5)); do
+    model_id="${MODEL_ARGS[index+1]}"
+    architecture="${MODEL_ARGS[index+2]}"
+    workspace="${MODEL_ARGS[index+4]}"
+    if [[ ! "$model_id" =~ ^[a-z0-9_]+$ ]] || [[ "$model_id" == "no_closure" ]]; then
+        echo "Invalid or reserved model ID: $model_id" >&2; exit 2
+    fi
+    if [[ "$architecture" != "cnn" ]] && [[ "$architecture" != "fno" ]]; then
+        echo "Invalid architecture '$architecture' for $model_id; use cnn or fno." >&2; exit 2
+    fi
+    for existing_id in "${SEEN_MODEL_IDS[@]:-}"; do
+        if [[ "$existing_id" == "$model_id" ]]; then
+            echo "Duplicate model ID: $model_id" >&2; exit 2
+        fi
+    done
+    SEEN_MODEL_IDS+=("$model_id")
+    if [[ ! -d "$workspace" ]]; then
+        echo "Missing workspace for $model_id: $workspace" >&2; exit 2
     fi
 done
 if ! command -v python >/dev/null 2>&1; then
@@ -124,16 +177,14 @@ export XLA_PYTHON_CLIENT_PREALLOCATE=false
 echo "Deterministic QG failure atlas"
 echo "Forecast lead: $LEAD_DAYS days; cases: $N_CASES; checkpoint: l$CHECKPOINT"
 echo "GPU(s): $GPU_IDS; output: $OUTPUT_DIR"
+echo "Models: ${SEEN_MODEL_IDS[*]} (plus no_closure)"
 echo "Started: $(date --iso-8601=seconds)"
 
 STARTED_TOTAL="$(date +%s)"; FORECAST_SECONDS=0
 if [[ "$SKIP_FORECASTS" -ne 1 ]]; then
     STARTED="$(date +%s)"
     python -u scripts/eval/generate_failure_atlas_forecasts.py \
-        --data-dir "$DATA_DIR" --cnn-workspace "$CNN_WORKSPACE" \
-        --standard-fno-workspace "$STANDARD_FNO_WORKSPACE" \
-        --m28w7-workspace "$M28W7_WORKSPACE" \
-        --local-fno-workspace "$LOCAL_FNO_WORKSPACE" \
+        --data-dir "$DATA_DIR" "${MODEL_ARGS[@]}" \
         --output-dir "$OUTPUT_DIR" --lead-days "$LEAD_DAYS" \
         --n-cases "$N_CASES" --checkpoint "$CHECKPOINT"
     FORECAST_SECONDS="$(($(date +%s) - STARTED))"

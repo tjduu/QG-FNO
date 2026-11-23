@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from qg_closure.analysis.failure_atlas import (
     field_skill,
@@ -8,6 +9,12 @@ from qg_closure.analysis.failure_atlas import (
     shell_sums,
     sustained_first_day,
 )
+from scripts.eval.deterministic_failure_atlas import (
+    MODEL_COLOURS,
+    MODEL_LABELS,
+    configure_model_styles,
+)
+from scripts.eval.generate_failure_atlas_forecasts import parse_model_specs
 
 
 def test_sustained_first_day_rejects_isolated_crossing():
@@ -58,3 +65,43 @@ def test_shell_sums_support_complex_cross_spectra():
     summed = shell_sums(values, shell, weight)
     expected = (1.0 + 2.0j) * weight.sum()
     np.testing.assert_allclose(summed.sum(axis=-1), expected)
+
+
+def test_model_registry_prepends_control_and_preserves_order(tmp_path):
+    cnn = tmp_path / "cnn"
+    fno = tmp_path / "fno"
+    cnn.mkdir()
+    fno.mkdir()
+    specs = parse_model_specs(
+        [
+            ("cnn", "cnn", "deterministic", str(cnn)),
+            ("new_fno", "fno", "deterministic_fno_new", str(fno)),
+        ]
+    )
+    assert [item[0] for item in specs] == ["no_closure", "cnn", "new_fno"]
+    assert specs[2][3] == fno.resolve()
+
+
+@pytest.mark.parametrize(
+    "specs",
+    [
+        [("no_closure", "cnn", "deterministic", ".")],
+        [("Bad-Name", "fno", "variant", ".")],
+        [("model", "transformer", "variant", ".")],
+    ],
+)
+def test_model_registry_rejects_invalid_definitions(specs):
+    with pytest.raises(ValueError):
+        parse_model_specs(specs)
+
+
+def test_dynamic_model_styles_support_new_trials():
+    configure_model_styles(["no_closure", "cnn", "new_precision_fno"])
+    assert MODEL_LABELS["cnn"] == "CNN"
+    assert MODEL_LABELS["new_precision_fno"] == "New Precision Fno"
+    assert set(MODEL_COLOURS) == {"no_closure", "cnn", "new_precision_fno"}
+
+
+def test_dynamic_model_styles_require_control_first():
+    with pytest.raises(ValueError, match="first model"):
+        configure_model_styles(["cnn", "no_closure"])

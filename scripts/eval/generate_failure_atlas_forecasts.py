@@ -19,30 +19,49 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 
-MODEL_SPECS = (
-    ("no_closure", "none", None),
-    ("cnn", "cnn", "deterministic"),
-    ("standard_fno", "fno", "deterministic_fno"),
-    ("m28w7_fno", "fno", "deterministic_fno_m28w7"),
-    ("local_fno", "fno", "deterministic_fno_local"),
-)
-
-
 def parse_args():
     parser = argparse.ArgumentParser(
         description="Generate matched extended forecasts for deterministic models."
     )
     parser.add_argument("--data-dir", type=Path, required=True)
-    parser.add_argument("--cnn-workspace", type=Path, required=True)
-    parser.add_argument("--standard-fno-workspace", type=Path, required=True)
-    parser.add_argument("--m28w7-workspace", type=Path, required=True)
-    parser.add_argument("--local-fno-workspace", type=Path, required=True)
+    parser.add_argument(
+        "--model",
+        action="append",
+        nargs=4,
+        required=True,
+        metavar=("ID", "ARCH", "VARIANT", "WORKSPACE"),
+        help="Repeatable deterministic model definition; ARCH is cnn or fno.",
+    )
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--lead-days", type=int, default=90)
     parser.add_argument("--n-cases", type=int, default=50)
     parser.add_argument("--checkpoint", type=int, default=360)
     parser.add_argument("--steps-per-day", type=int, default=12)
     return parser.parse_args()
+
+
+def parse_model_specs(raw_specs):
+    """Validate CLI model definitions and prepend the no-closure control."""
+    specs = [("no_closure", "none", None, None)]
+    seen = {"no_closure"}
+    for name, architecture, variant, workspace in raw_specs:
+        valid_characters = "abcdefghijklmnopqrstuvwxyz0123456789_"
+        if not name or any(character not in valid_characters for character in name):
+            raise ValueError(
+                f"Invalid model ID {name!r}; use lowercase letters, numbers, underscores"
+            )
+        if name in seen:
+            raise ValueError(f"Duplicate or reserved model ID: {name}")
+        if architecture not in {"cnn", "fno"}:
+            raise ValueError(
+                f"Invalid architecture {architecture!r} for {name}; use cnn or fno"
+            )
+        workspace_path = Path(workspace).expanduser()
+        if not workspace_path.is_dir():
+            raise FileNotFoundError(f"Missing workspace for {name}: {workspace_path}")
+        specs.append((name, architecture, variant, workspace_path.resolve()))
+        seen.add(name)
+    return specs
 
 
 def git_commit():
@@ -86,6 +105,21 @@ def main():
     if args.lead_days < 1 or args.n_cases < 1 or args.steps_per_day < 1:
         raise ValueError("lead days, case count, and steps per day must be positive")
 
+    data_root = args.data_dir.resolve() / "nx1024"
+    model_path = data_root / "m.pkl"
+    validation_path = data_root / "validation_data.npy"
+    if not model_path.is_file() or not validation_path.is_file():
+        raise FileNotFoundError(f"Expected {model_path} and {validation_path}")
+
+    # Check all requested checkpoints before initializing JAX or starting any run.
+    model_specs = parse_model_specs(args.model)
+    model_dirs = {}
+    for name, architecture, variant, workspace in model_specs:
+        if architecture != "none":
+            model_dirs[name] = resolve_model_dir(
+                workspace, variant, architecture, args.checkpoint
+            )
+
     # Imports are local so --help does not initialize JAX/Keras.
     os.environ.setdefault("KERAS_BACKEND", "jax")
     import jax
@@ -106,30 +140,6 @@ def main():
             f"QG_NUM_GPUS={requested_devices}, JAX devices={jax.local_devices()}"
         )
     devices = jax.local_devices()[:requested_devices]
-
-    data_root = args.data_dir.resolve() / "nx1024"
-    model_path = data_root / "m.pkl"
-    validation_path = data_root / "validation_data.npy"
-    if not model_path.is_file() or not validation_path.is_file():
-        raise FileNotFoundError(
-            f"Expected {model_path} and {validation_path}"
-        )
-
-    workspace_by_name = {
-        "cnn": args.cnn_workspace,
-        "standard_fno": args.standard_fno_workspace,
-        "m28w7_fno": args.m28w7_workspace,
-        "local_fno": args.local_fno_workspace,
-    }
-    model_dirs = {}
-    for name, architecture, variant in MODEL_SPECS:
-        if architecture != "none":
-            model_dirs[name] = resolve_model_dir(
-                workspace_by_name[name].resolve(),
-                variant,
-                architecture,
-                args.checkpoint,
-            )
 
     fine_model = Model.load(str(model_path))
     coarse_resolution = 64
@@ -168,7 +178,7 @@ def main():
     print(f"Cases: {args.n_cases}; independent IC stride: {lead_steps} steps")
     print(f"Checkpoint: l{args.checkpoint}")
 
-    for name, architecture, variant in MODEL_SPECS:
+    for name, architecture, variant, _workspace in model_specs:
         run_dir = forecast_root / name
         run_dir.mkdir(parents=True, exist_ok=True)
         missing = [
@@ -305,7 +315,19 @@ def main():
         "forecast_shape": list(expected_shape),
         "forecast_dtype": str(expected_dtype),
         "model_dirs": {name: str(path) for name, path in model_dirs.items()},
-        "models": [item[0] for item in MODEL_SPECS],
+        "models": [item[0] for item in model_specs],
+        "model_specs": [
+            {
+                "id": name,
+                "architecture": architecture,
+                "variant": variant,
+                "workspace": None if workspace is None else str(workspace),
+                "model_dir": (
+                    None if name == "no_closure" else str(model_dirs[name])
+                ),
+            }
+            for name, architecture, variant, workspace in model_specs
+        ],
         "jax_devices": [str(device) for device in devices],
         "cuda_visible_devices": os.environ.get("CUDA_VISIBLE_DEVICES"),
         "timings_seconds": dict(timing_rows),

@@ -281,22 +281,30 @@ distributions but deliberately does not claim conditional ensemble calibration.
 
 ## Deterministic failure atlas
 
-The failure-atlas pipeline compares the frozen 30-day (`l360`) checkpoints of
-the CNN, standard FNO, 28-mode width-7 FNO, and local-branch FNO against a
-no-closure reference. It performs no retraining and never writes into the
-supplied model workspaces. By default it generates 50 independent 90-day
-forecasts, with initial conditions separated by the full 90-day lead:
+The failure-atlas pipeline compares any set of frozen deterministic checkpoints
+against an automatically included no-closure reference. It performs no
+retraining and never writes into the supplied model workspaces. By default it
+generates 50 independent 90-day forecasts, with initial conditions separated
+by the full 90-day lead. Each `--model` entry gives an output ID, architecture
+(`cnn` or `fno`), checkpoint variant, and completed training workspace:
 
 ```bash
 bash run_deterministic_failure_atlas.sh \
   --data-dir "$PWD/data_32bit" \
-  --cnn-workspace "$HOME/qg-runs/deterministic_weather_new" \
-  --standard-fno-workspace "$HOME/qg-runs/deterministic_fno_weather_new" \
-  --m28w7-workspace "$HOME/qg-runs/deterministic_fno_m28w7_weather_new" \
-  --local-fno-workspace "$HOME/qg-runs/deterministic_fno_local_weather_new" \
-  --output-dir "$HOME/qg-runs/deterministic_failure_atlas_90d" \
+  --model cnn cnn deterministic "$HOME/qg-runs/deterministic_weather_new" \
+  --model standard_fno fno deterministic_fno "$HOME/qg-runs/deterministic_fno_weather_new" \
+  --model local_fno fno deterministic_fno_local "$HOME/qg-runs/deterministic_fno_local_weather_new" \
+  --model m28w7_fno fno deterministic_fno_m28w7 "$HOME/qg-runs/deterministic_fno_m28w7_weather_new" \
+  --model m16w24_bf16_fno fno deterministic_fno_m16w24 "$HOME/qg-runs/deterministic_fno_m16w24_weather_new" \
+  --model m16w24_fp32_fno fno deterministic_fno_m16w24_fp32 "$HOME/qg-runs/deterministic_fno_m16w24_fp32_weather_new" \
+  --output-dir "$HOME/qg-runs/deterministic_failure_atlas_all_90d" \
   --gpus 0,1
 ```
+
+Leave out any model whose training did not reach `l360`. For example, only add
+`--model m32w12_fno fno deterministic_fno_m32w12 WORKSPACE` after that run has
+a complete `model_l360.eqx` checkpoint and both scaler files. The launcher
+checks every requested model before starting the expensive forecast stage.
 
 The weather-break definition is the first of three consecutive daily outputs
 with pattern correlation below 0.6 and climatology-normalized RMSE above 1.
@@ -308,3 +316,10 @@ predictability is lost. Outputs include five figures, daily summaries,
 case-level break horizons, wavenumber diagnostics, physical diagnostics, a
 manifest, and a plain-language Markdown summary. Use `--skip-forecasts` to
 rerun scoring after a completed forecast stage without regenerating arrays.
+
+This is a forced, dissipative QG system, so “obeys physics” does not mean that
+energy or PV variance must remain constant. The physical figure instead tests
+whether each learned closure follows the truth's evolving total kinetic energy,
+near-cutoff energy share, and layerwise PV variance. Zero on its log-ratio axis
+means agreement with truth; +1 means ten times too much and -1 means ten times
+too little. Numerical NaN/Inf failure remains a separate diagnostic.
