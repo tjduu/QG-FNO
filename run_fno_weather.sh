@@ -33,6 +33,13 @@ case "$FNO_FLAVOR" in
     m16w24)
         VARIANT="${MODE}_fno_m16w24"
         ;;
+    m16w24fp32)
+        if [[ "$MODE" != "deterministic" ]]; then
+            echo "The m16w24fp32 trial is configured for deterministic training only." >&2
+            exit 2
+        fi
+        VARIANT="deterministic_fno_m16w24_fp32"
+        ;;
     local3x3)
         if [[ "$MODE" != "deterministic" ]]; then
             echo "The local3x3 trial is currently configured for deterministic training only." >&2
@@ -166,7 +173,11 @@ export QG_MODEL_VARIANT="$VARIANT"
 export QG_MODEL_NAME="$VARIANT"
 export QG_LOSS_FN="$LOSS_FN"
 export QG_ENABLE_X64=0
-export QG_MIXED_PRECISION=1
+if [[ "$FNO_FLAVOR" == "m16w24fp32" ]]; then
+    export QG_MIXED_PRECISION=0
+else
+    export QG_MIXED_PRECISION=1
+fi
 export QG_LOG_EVERY="${QG_LOG_EVERY:-50}"
 unset QG_MAX_DATA_SNAPSHOTS QG_MAX_TRAIN_BATCHES QG_MAX_TEST_BATCHES
 unset QG_QUICK_WINDOWS QG_QUICK_TEST_DIR QG_ZERO_INIT_CLOSURE
@@ -210,6 +221,9 @@ elif [[ "$FNO_FLAVOR" == "m32w12" ]]; then
     echo "Architecture: width=12, modes=32x32, blocks=4, pointwise 1x1 residual"
 elif [[ "$FNO_FLAVOR" == "m16w24" ]]; then
     echo "Architecture: width=24, modes=16x16, blocks=4, pointwise 1x1 residual"
+elif [[ "$FNO_FLAVOR" == "m16w24fp32" ]]; then
+    echo "Architecture: width=24, modes=16x16, blocks=4, pointwise 1x1 residual"
+    echo "Neural compute: FP32 (BF16 disabled); FFT/QG arithmetic: complex64/FP32"
 else
     echo "Architecture: width=12, modes=16x16, blocks=4, pointwise 1x1 residual"
 fi

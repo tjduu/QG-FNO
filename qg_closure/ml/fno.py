@@ -107,6 +107,8 @@ class SpectralConv2d(eqx.Module):
     def __init__(
         self, in_channels, out_channels, modes_x, modes_y, *, key
     ):
+        if modes_x < 1 or modes_y < 1:
+            raise ValueError("SpectralConv2d modes must be positive")
         keys = jax.random.split(key, 4)
         # Divide by sqrt(2) because each complex coefficient has two learned
         # real components.
@@ -144,8 +146,14 @@ class SpectralConv2d(eqx.Module):
         out_hat = jnp.zeros(
             (self.out_channels, n_y, n_x // 2 + 1), dtype=x_hat.dtype
         )
-        weight_pos = self.weight_pos_real + 1j * self.weight_pos_imag
-        weight_neg = self.weight_neg_real + 1j * self.weight_neg_imag
+        weight_pos = (
+            self.weight_pos_real.astype(REAL_DTYPE)
+            + 1j * self.weight_pos_imag.astype(REAL_DTYPE)
+        )
+        weight_neg = (
+            self.weight_neg_real.astype(REAL_DTYPE)
+            + 1j * self.weight_neg_imag.astype(REAL_DTYPE)
+        )
         positive = jnp.einsum(
             "oiyx,iyx->oyx",
             weight_pos,
@@ -258,6 +266,11 @@ class FNO2d(eqx.Module):
         self.local_kernel_size = int(local_kernel_size)
 
     def __call__(self, x):
+        if x.ndim != 3:
+            raise ValueError(
+                f"FNO2d expects one sample with shape (channel,y,x), got {x.shape}; "
+                "use apply_fno for a batch"
+            )
         x = self.lift(x)
         for block in self.blocks:
             x = block(x)
@@ -265,6 +278,13 @@ class FNO2d(eqx.Module):
         return self.project_out(x).astype(REAL_DTYPE)
 
     def config(self):
+        real_dtype = jnp.dtype(self.lift.weight.dtype).name
+        if real_dtype == "float64":
+            complex_dtype = "complex128"
+        elif real_dtype == "float32":
+            complex_dtype = "complex64"
+        else:
+            raise TypeError(f"Unsupported stored FNO real dtype: {real_dtype}")
         return {
             "architecture": (
                 "fno2d_local3x3"
@@ -279,7 +299,9 @@ class FNO2d(eqx.Module):
             "projection_width": self.projection_width,
             "local_kernel_size": self.local_kernel_size,
             "mixed_precision_pointwise": self.mixed_precision,
-            "spectral_precision": "complex128" if jax.config.x64_enabled else "complex64",
+            "real_dtype": real_dtype,
+            "complex_dtype": complex_dtype,
+            "spectral_precision": complex_dtype,
             "local_residual": (
                 "pointwise_1x1+periodic_3x3"
                 if self.local_kernel_size == 3 else "pointwise_1x1"
@@ -324,6 +346,20 @@ def load_fno(checkpoint, config_path=None):
     if config_path is None:
         config_path = checkpoint.parent / "model_config.json"
     config = json.loads(Path(config_path).read_text())
+    saved_real_dtype = config.get("real_dtype")
+    if saved_real_dtype is None:
+        saved_real_dtype = (
+            "float64"
+            if config.get("spectral_precision") == "complex128"
+            else "float32"
+        )
+    current_real_dtype = jnp.dtype(REAL_DTYPE).name
+    if saved_real_dtype != current_real_dtype:
+        raise ValueError(
+            f"Checkpoint uses {saved_real_dtype}, but the current precision "
+            f"policy uses {current_real_dtype}. Set QG_ENABLE_X64 to match "
+            "the checkpoint before importing qg_closure."
+        )
     template = FNO2d(
         config["in_channels"],
         config["out_channels"],

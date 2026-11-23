@@ -57,6 +57,7 @@ def main():
             "deterministic_fno_m28w7",
             "deterministic_fno_m32w12",
             "deterministic_fno_m16w24",
+            "deterministic_fno_m16w24_fp32",
             "stochastic_fno",
             "stochastic_fno_m16w24",
         ),
@@ -68,6 +69,7 @@ def main():
     config = CLOSURE_VARIANTS[args.variant]
     is_deterministic = config["is_deterministic"]
     expected_loss = config["loss_fn"]
+    expected_mixed_precision = config.get("fno_mixed_precision", True)
     if os.environ.get("QG_MODEL_VARIANT") != args.variant:
         raise RuntimeError(f"QG_MODEL_VARIANT must be {args.variant}")
     if os.environ.get("QG_LOSS_FN") != expected_loss:
@@ -96,10 +98,11 @@ def main():
         raise RuntimeError(
             "Stochastic FNO requires 4 training and 20 evaluation members"
         )
-    if ENABLE_X64 or not MIXED_PRECISION:
+    if ENABLE_X64 or MIXED_PRECISION != expected_mixed_precision:
         raise RuntimeError(
-            "Expected FP32/complex64 spectral and QG arithmetic with "
-            "mixed-bfloat16 pointwise neural arithmetic"
+            "Expected FP32/complex64 QG and spectral arithmetic with "
+            f"pointwise mixed_bfloat16={expected_mixed_precision}; got "
+            f"x64={ENABLE_X64}, mixed_bfloat16={MIXED_PRECISION}"
         )
 
     data_root = Path(DATA_DIR) / "nx1024"
@@ -139,6 +142,7 @@ def main():
         n_blocks=config.get("fno_n_blocks", 4),
         projection_width=config.get("fno_projection_width", 32),
         local_kernel_size=config.get("fno_local_kernel_size", 0),
+        mixed_precision=expected_mixed_precision,
         key=jax.random.PRNGKey(1),
     )
     parameter_count = real_parameter_count(model)

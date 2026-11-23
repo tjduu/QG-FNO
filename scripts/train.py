@@ -119,6 +119,9 @@ elif architecture == "fno":
         n_blocks=closure_config.get("fno_n_blocks", 4),
         projection_width=closure_config.get("fno_projection_width", 32),
         local_kernel_size=closure_config.get("fno_local_kernel_size", 0),
+        mixed_precision=closure_config.get(
+            "fno_mixed_precision", MIXED_PRECISION
+        ),
         key=jax.random.PRNGKey(1),
     )
     print(f"FNO real parameter count: {real_parameter_count(nn_1):,}")

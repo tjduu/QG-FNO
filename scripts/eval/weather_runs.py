@@ -46,6 +46,7 @@ ALL_MODELS = [
     ("deterministic_fno_m28w7", True),
     ("deterministic_fno_m32w12", True),
     ("deterministic_fno_m16w24", True),
+    ("deterministic_fno_m16w24_fp32", True),
     ("stochastic_fno", False),
     ("stochastic_fno_m16w24", False),
 ]

@@ -4,6 +4,7 @@ import equinox as eqx
 import jax
 import jax.numpy as jnp
 import numpy as np
+import pytest
 
 from qg_closure.ml.closures import CLOSURE_VARIANTS
 from qg_closure.analysis.scores import online_energy_score
@@ -90,6 +91,20 @@ def test_fno_variants_are_registered():
         "fno_projection_width": 32,
         "fno_local_kernel_size": 0,
     }
+    assert CLOSURE_VARIANTS["deterministic_fno_m16w24_fp32"] == {
+        "dir_name": "deterministic_fno_m16w24_fp32",
+        "is_deterministic": True,
+        "loss_fn": "l2",
+        "architecture": "fno",
+        "display_name": "Deterministic FNO (16 modes, width 24, FP32)",
+        "fno_width": 24,
+        "fno_modes_x": 16,
+        "fno_modes_y": 16,
+        "fno_n_blocks": 4,
+        "fno_projection_width": 32,
+        "fno_local_kernel_size": 0,
+        "fno_mixed_precision": False,
+    }
     assert CLOSURE_VARIANTS["stochastic_fno"]["loss_fn"] == "energy"
     assert not CLOSURE_VARIANTS["stochastic_fno"]["is_deterministic"]
     assert CLOSURE_VARIANTS["stochastic_fno_m16w24"] == {
@@ -152,6 +167,7 @@ def test_matched_large_fno_parameter_counts_and_configs():
     expected = {
         "deterministic_fno_m32w12": (2_360_438, 12, 32),
         "deterministic_fno_m16w24": (2_362_634, 24, 16),
+        "deterministic_fno_m16w24_fp32": (2_362_634, 24, 16),
     }
     inputs = jnp.ones((1, 2, 64, 64), dtype=jnp.float32)
     for variant, (parameter_count, width, modes) in expected.items():
@@ -179,6 +195,40 @@ def test_matched_large_fno_parameter_counts_and_configs():
         assert outputs.shape == (1, 2, 64, 64)
         assert outputs.dtype == jnp.float32
         assert bool(jnp.isfinite(outputs).all())
+
+
+def test_fp32_width24_is_a_precision_only_ablation():
+    key = jax.random.PRNGKey(41)
+    kwargs = dict(
+        width=24,
+        modes_x=16,
+        modes_y=16,
+        n_blocks=4,
+        projection_width=32,
+        local_kernel_size=0,
+        key=key,
+    )
+    bf16_model = FNO2d(2, mixed_precision=True, **kwargs)
+    fp32_model = FNO2d(2, mixed_precision=False, **kwargs)
+
+    bf16_leaves = jax.tree.leaves(eqx.filter(bf16_model, eqx.is_array))
+    fp32_leaves = jax.tree.leaves(eqx.filter(fp32_model, eqx.is_array))
+    assert len(bf16_leaves) == len(fp32_leaves)
+    for bf16_leaf, fp32_leaf in zip(bf16_leaves, fp32_leaves):
+        np.testing.assert_array_equal(bf16_leaf, fp32_leaf)
+
+    inputs = jnp.ones((1, 2, 64, 64), dtype=jnp.float32)
+    fp32_jaxpr = str(jax.make_jaxpr(
+        lambda values: apply_fno(fp32_model, values)
+    )(inputs)).lower()
+    bf16_jaxpr = str(jax.make_jaxpr(
+        lambda values: apply_fno(bf16_model, values)
+    )(inputs)).lower()
+    assert "bf16" not in fp32_jaxpr and "bfloat16" not in fp32_jaxpr
+    assert "bf16" in bf16_jaxpr or "bfloat16" in bf16_jaxpr
+    assert fp32_model.config()["mixed_precision_pointwise"] is False
+    assert fp32_model.config()["real_dtype"] == "float32"
+    assert fp32_model.config()["complex_dtype"] == "complex64"
 
 
 def test_width24_stochastic_fno_shape_and_parameter_count():
@@ -294,7 +344,43 @@ def test_fno_checkpoint_round_trip(tmp_path):
     )
     metadata = json.loads((tmp_path / "model_config.json").read_text())
     assert metadata["variant"] == "deterministic_fno"
+    assert metadata["real_dtype"] == "float32"
+    assert metadata["complex_dtype"] == "complex64"
     assert metadata["spectral_precision"] == "complex64"
+
+
+def test_fno_legacy_checkpoint_metadata_and_dtype_mismatch(tmp_path):
+    model = build_model(2)
+    checkpoint = tmp_path / "model_l1.eqx"
+    config_path = tmp_path / "model_config.json"
+    save_fno(model, checkpoint, variant="deterministic_fno")
+
+    metadata = json.loads(config_path.read_text())
+    metadata.pop("real_dtype")
+    metadata.pop("complex_dtype")
+    config_path.write_text(json.dumps(metadata))
+    restored = load_fno(checkpoint, config_path)
+    assert restored.config()["real_dtype"] == "float32"
+
+    metadata["real_dtype"] = "float64"
+    metadata["complex_dtype"] = "complex128"
+    metadata["spectral_precision"] = "complex128"
+    config_path.write_text(json.dumps(metadata))
+    with pytest.raises(ValueError, match="Checkpoint uses float64"):
+        load_fno(checkpoint, config_path)
+
+
+def test_fno_rejects_invalid_modes_and_direct_batches():
+    with pytest.raises(ValueError, match="modes must be positive"):
+        FNO2d(
+            2, width=3, modes_x=2, modes_y=0, n_blocks=1,
+            projection_width=4, mixed_precision=False,
+            key=jax.random.PRNGKey(42),
+        )
+
+    model = build_model(2)
+    with pytest.raises(ValueError, match="use apply_fno for a batch"):
+        model(jnp.ones((1, 2, 64, 64), dtype=jnp.float32))
 
 
 def test_fno_gradient_through_short_qg_rollout():

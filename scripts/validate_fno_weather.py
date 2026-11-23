@@ -38,6 +38,7 @@ def main():
             "deterministic_fno_m28w7",
             "deterministic_fno_m32w12",
             "deterministic_fno_m16w24",
+            "deterministic_fno_m16w24_fp32",
             "stochastic_fno",
             "stochastic_fno_m16w24",
         ),
@@ -59,6 +60,7 @@ def main():
     expected_modes_y = variant_config.get("fno_modes_y", 16)
     expected_blocks = variant_config.get("fno_n_blocks", 4)
     expected_projection = variant_config.get("fno_projection_width", 32)
+    expected_mixed_precision = variant_config.get("fno_mixed_precision", True)
     expected_architecture = (
         "fno2d_local3x3" if expected_kernel == 3 else "standard_fno2d"
     )
@@ -89,6 +91,17 @@ def main():
             f"Expected {expected_blocks} FNO blocks")
     require(metadata.get("projection_width") == expected_projection,
             f"Expected projection width {expected_projection}")
+    require(
+        metadata.get("mixed_precision_pointwise") == expected_mixed_precision,
+        f"Expected pointwise mixed precision {expected_mixed_precision}",
+    )
+    require(metadata.get("real_dtype", "float32") == "float32",
+            "Expected FP32 FNO variables")
+    require(
+        metadata.get("complex_dtype", metadata.get("spectral_precision"))
+        == "complex64",
+        "Expected complex64 FNO spectral arithmetic",
+    )
 
     expected_count = None
     for length in WINDOW_LENGTHS:

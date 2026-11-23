@@ -63,6 +63,13 @@ bash run_deterministic_fno_m16w24_weather.sh \
   --workspace "$HOME/qg-runs/deterministic_fno_m16w24_weather_new" \
   --gpu 0
 
+# Precision-only ablation of m16w24: all neural pointwise operations use
+# FP32 while the QG solver and FFTs remain FP32/complex64.
+bash run_deterministic_fno_m16w24_fp32_weather.sh \
+  --data-dir "$PWD/data_32bit" \
+  --workspace "$HOME/qg-runs/deterministic_fno_m16w24_fp32_weather_new" \
+  --gpu 0
+
 bash run_stochastic_fno_weather.sh \
   --data-dir "$PWD/data_32bit" \
   --workspace "$HOME/qg-runs/stochastic_fno_weather_new"
@@ -141,6 +148,14 @@ tests broader spectral coverage against wider channel mixing. The loss, data,
 online curriculum, optimizer procedure, mixed precision, global batch size,
 forecast cases, and scoring are identical to the preceding deterministic FNO
 trials.
+
+The `deterministic_fno_m16w24_fp32` trial is a precision-only ablation of
+`deterministic_fno_m16w24`. It has the same 2,362,634 parameters, seed,
+architecture, data, loss, optimizer procedure, curriculum, and evaluation.
+Only the pointwise lift, residual maps, and projections change from BF16 to
+FP32 compute. FFTs and the QG trajectory remain complex64/FP32, so this is not
+an x64 reference run. The separate model name and workspace preserve the
+original BF16 result.
 
 The width-24 stochastic variant is the direct probabilistic counterpart of
 `deterministic_fno_m16w24`. It adds two noise-input channels and therefore has
