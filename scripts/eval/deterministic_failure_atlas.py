@@ -23,7 +23,6 @@ from qg_closure.analysis.failure_atlas import (
     BAND_NAMES,
     LAYER_NAMES,
     field_skill,
-    first_nonfinite_day,
     invert_qh,
     radial_coordinates,
     radial_masks,
@@ -31,6 +30,7 @@ from qg_closure.analysis.failure_atlas import (
     shell_sums,
     sustained_first_day,
 )
+from qg_closure.analysis.weather_evaluation import normalized_energy_components
 
 
 KNOWN_MODEL_LABELS = {
@@ -42,6 +42,9 @@ KNOWN_MODEL_LABELS = {
     "m16w24_bf16_fno": "FNO m16w24 BF16",
     "m16w24_fp32_fno": "FNO m16w24 FP32",
     "m32w12_fno": "FNO m32w12",
+    "stochastic_cnn": "Stochastic CNN",
+    "stochastic_fno": "Stochastic FNO",
+    "stochastic_fno_fp32": "Stochastic FNO FP32",
 }
 KNOWN_MODEL_COLOURS = {
     "no_closure": "#777777",
@@ -52,6 +55,9 @@ KNOWN_MODEL_COLOURS = {
     "m16w24_bf16_fno": "#D45087",
     "m16w24_fp32_fno": "#008695",
     "m32w12_fno": "#A05195",
+    "stochastic_cnn": "#2868B2",
+    "stochastic_fno": "#6F4E9C",
+    "stochastic_fno_fp32": "#D45087",
 }
 MODEL_LABELS = {}
 MODEL_COLOURS = {}
@@ -159,6 +165,30 @@ def append_daily_rows(rows, model, metric_arrays, days):
                             "finite_cases": finite,
                         }
                     )
+
+
+def append_probabilistic_rows(rows, model, component_arrays, days, members):
+    for band, metrics in component_arrays.items():
+        for metric, values in metrics.items():
+            for day_index, day in enumerate(days):
+                mean, median, p05, p95, std, finite = finite_quantiles(
+                    values[:, day_index]
+                )
+                rows.append(
+                    {
+                        "model": model,
+                        "band": band,
+                        "lead_day": int(day),
+                        "metric": metric,
+                        "mean": mean,
+                        "median": median,
+                        "p05": p05,
+                        "p95": p95,
+                        "std": std,
+                        "finite_cases": finite,
+                        "ensemble_members": int(members),
+                    }
+                )
 
 
 def append_break_rows(
@@ -406,12 +436,46 @@ def plot_physical_drift(physical, output):
     plt.close(fig)
 
 
+def plot_probabilistic_skill(probabilistic, output):
+    fig, axes = plt.subplots(2, 2, figsize=(12, 8), sharex=True)
+    for ax, band in zip(axes.flat, BAND_NAMES):
+        for model in MODEL_LABELS:
+            data = probabilistic[
+                (probabilistic.model == model)
+                & (probabilistic.band == band)
+                & (probabilistic.metric == "score")
+            ].sort_values("lead_day")
+            ax.plot(
+                data.lead_day, data["median"],
+                color=MODEL_COLOURS[model], linewidth=2,
+                label=MODEL_LABELS[model],
+            )
+            ax.fill_between(
+                data.lead_day, data.p05, data.p95,
+                color=MODEL_COLOURS[model], alpha=0.08, linewidth=0,
+            )
+        ax.set_title(f"{band.capitalize()} scales")
+        ax.set_xlabel("Forecast lead (days)")
+        ax.set_ylabel("Normalized fair energy score")
+        ax.grid(alpha=0.25)
+    axes[0, 0].legend(frameon=False, fontsize=8, ncol=2)
+    fig.suptitle(
+        "Probabilistic forecast quality by spatial scale",
+        fontweight="bold",
+    )
+    fig.tight_layout()
+    fig.savefig(output, dpi=180, bbox_inches="tight")
+    plt.close(fig)
+
+
 def plot_worst_cases(selections, forecast_root, reference_h, output):
     models = list(MODEL_LABELS)
     fig, axes = plt.subplots(len(models), 3, figsize=(10.5, 3.0 * len(models)))
     for row, model in enumerate(models):
         case, day = selections[model]
-        forecast_h = np.load(forecast_root / model / f"qh_{case}.npy")[0]
+        forecast_h = np.load(
+            forecast_root / model / f"qh_{case}.npy"
+        ).mean(axis=0)
         truth = np.fft.irfft2(reference_h[case, day])[0]
         forecast = np.fft.irfft2(forecast_h[day])[0]
         error = forecast - truth
@@ -426,7 +490,9 @@ def plot_worst_cases(selections, forecast_root, reference_h, output):
             if row == 0:
                 axes[row, column].set_title(title)
             fig.colorbar(image, ax=axes[row, column], fraction=0.046, pad=0.02)
-        axes[row, 0].set_ylabel(f"{MODEL_LABELS[model]}\ncase {case}, day {day}")
+        axes[row, 0].set_ylabel(
+            f"{MODEL_LABELS[model]} mean\ncase {case}, day {day}"
+        )
     fig.suptitle(
         "Earliest upper-layer PV break (or worst finite case if none)",
         fontweight="bold",
@@ -438,7 +504,7 @@ def plot_worst_cases(selections, forecast_root, reference_h, output):
 
 def write_summary(path, daily, summary, physical, lead_days):
     lines = [
-        "# Deterministic QG failure atlas",
+        "# QG failure atlas",
         "",
         "A weather break is the first of three consecutive days with PV pattern "
         "correlation below 0.6 and normalized RMSE above 1. Numerical failure "
@@ -486,11 +552,12 @@ def write_summary(path, daily, summary, physical, lead_days):
         [
             "## Interpretation",
             "",
-            "Pointwise weather metrics are meaningful only while a deterministic "
-            "trajectory retains phase agreement with its verifying truth. After "
-            "that horizon, the energy and spectral diagnostics describe whether "
-            "the autonomous model remains physically realistic; they do not restore "
-            "event-by-event predictability.",
+            "Pointwise weather metrics use the ensemble-mean trajectory and are "
+            "meaningful only while it retains phase agreement with truth. Physical "
+            "diagnostics average member-level energy and variance within each case, "
+            "so ensemble averaging cannot create an artificial energy deficit. "
+            "After phase decorrelation these diagnostics describe physical realism, "
+            "not event-by-event predictability.",
         ]
     )
     path.write_text("\n".join(lines) + "\n")
@@ -504,6 +571,10 @@ def main():
     manifest = json.loads(manifest_path.read_text())
     models = manifest["models"]
     configure_model_styles(models)
+    member_counts = {
+        model: int(manifest.get("model_member_counts", {}).get(model, 1))
+        for model in models
+    }
     n_cases = int(manifest["n_cases"])
     lead_days = int(manifest["lead_days"])
     steps_per_day = int(manifest["steps_per_day"])
@@ -552,6 +623,7 @@ def main():
     break_rows = []
     wavenumber_rows = []
     physical_rows = []
+    probabilistic_rows = []
     baseline_nrmse = None
     worst_case_selections = {}
 
@@ -568,8 +640,20 @@ def main():
             "upper_pv_variance_ratio": np.full((n_cases, n_times), np.nan),
             "lower_pv_variance_ratio": np.full((n_cases, n_times), np.nan),
         }
+        probabilistic_values = {
+            band: {
+                metric: np.full((n_cases, n_times), np.nan)
+                for metric in (
+                    "score", "accuracy", "dispersion", "ensemble_mean_rmse"
+                )
+            }
+            for band in BAND_NAMES
+        }
         numerical_days = []
         cross_sum = np.zeros((n_times, 2, max_shell + 1), dtype=np.complex128)
+        mean_forecast_power = np.zeros(
+            (n_times, 2, max_shell + 1), dtype=np.float64
+        )
         forecast_power = np.zeros((n_times, 2, max_shell + 1), dtype=np.float64)
         truth_power = np.zeros_like(forecast_power)
         error_power = np.zeros_like(forecast_power)
@@ -579,23 +663,40 @@ def main():
         for case in range(n_cases):
             path = forecast_root / model / f"qh_{case}.npy"
             forecast_file = np.load(path)
-            expected = (1, n_times, 2, 64, 33)
+            expected = (member_counts[model], n_times, 2, 64, 33)
             if forecast_file.shape != expected:
                 raise RuntimeError(f"Unexpected shape {forecast_file.shape} in {path}")
-            forecast_h = forecast_file[0]
+            forecast_members_h = forecast_file
+            forecast_h = forecast_members_h.mean(axis=0)
             truth_h = reference_h[case]
-            numerical_days.append(first_nonfinite_day(forecast_h))
+            finite_by_day = np.isfinite(forecast_members_h).all(
+                axis=(0, 2, 3, 4)
+            )
+            failed_days = np.flatnonzero(~finite_by_day)
+            numerical_days.append(
+                None if failed_days.size == 0 else int(failed_days[0])
+            )
 
-            full_truth = full_forecast = truth_ph = forecast_ph = None
+            full_truth = truth_ph = forecast_members_ph = None
             for band in BAND_NAMES:
                 truth_band_h = truth_h * masks[band]
                 forecast_band_h = forecast_h * masks[band]
+                forecast_members_band_h = forecast_members_h * masks[band]
                 truth_q, truth_psi, truth_velocity, band_truth_ph = real_fields(
                     truth_band_h, inversion, ikx, iky
                 )
                 forecast_q, forecast_psi, forecast_velocity, band_forecast_ph = real_fields(
                     forecast_band_h, inversion, ikx, iky
                 )
+                member_forecast_q = np.fft.irfft2(forecast_members_band_h)
+                if np.isfinite(member_forecast_q).all():
+                    components = normalized_energy_components(
+                        truth_q,
+                        member_forecast_q,
+                        normalizations[("q", band)],
+                    )
+                    for metric, values in components.items():
+                        probabilistic_values[band][metric][case] = values
                 for field, truth_field, forecast_field, axes in (
                     ("q", truth_q, forecast_q, (2, 3)),
                     ("psi", truth_psi, forecast_psi, (2, 3)),
@@ -615,11 +716,17 @@ def main():
                         spatial_axes=(2, 3, 4),
                     )
                     metric_arrays[("velocity", "full")][case] = np.stack(values, axis=-1)
-                    full_truth, full_forecast = truth_q, forecast_q
-                    truth_ph, forecast_ph = band_truth_ph, band_forecast_ph
+                    full_truth = truth_q
+                    truth_ph = band_truth_ph
+                    forecast_members_ph = invert_qh(
+                        forecast_members_band_h, inversion
+                    )
 
             pv_truth = np.mean(full_truth ** 2, axis=(-2, -1))
-            pv_forecast = np.mean(full_forecast ** 2, axis=(-2, -1))
+            pv_forecast = np.mean(
+                np.fft.irfft2(forecast_members_h) ** 2,
+                axis=(-2, -1),
+            ).mean(axis=0)
             pv_ratio = np.divide(
                 pv_forecast, pv_truth,
                 out=np.full_like(pv_forecast, np.nan), where=pv_truth > 0,
@@ -631,12 +738,17 @@ def main():
                 wv2[None, None] * np.abs(truth_ph) ** 2 * rfft_weight[None, None]
             )
             forecast_eke_density = (
-                wv2[None, None] * np.abs(forecast_ph) ** 2 * rfft_weight[None, None]
+                wv2[None, None, None]
+                * np.abs(forecast_members_ph) ** 2
+                * rfft_weight[None, None, None]
             )
             truth_layer_eke = truth_eke_density.sum(axis=(-2, -1))
             forecast_layer_eke = forecast_eke_density.sum(axis=(-2, -1))
             truth_total_eke = (truth_layer_eke * heights[None]).sum(axis=1) / heights.sum()
-            forecast_total_eke = (forecast_layer_eke * heights[None]).sum(axis=1) / heights.sum()
+            forecast_total_eke = (
+                (forecast_layer_eke * heights[None, None]).sum(axis=2)
+                / heights.sum()
+            ).mean(axis=0)
             physical_values["height_weighted_eke_ratio"][case] = np.divide(
                 forecast_total_eke, truth_total_eke,
                 out=np.full_like(forecast_total_eke, np.nan), where=truth_total_eke > 0,
@@ -647,9 +759,13 @@ def main():
             truth_fraction = (truth_high * heights[None]).sum(axis=1) / np.maximum(
                 (truth_layer_eke * heights[None]).sum(axis=1), 1e-30
             )
-            forecast_fraction = (forecast_high * heights[None]).sum(axis=1) / np.maximum(
-                (forecast_layer_eke * heights[None]).sum(axis=1), 1e-30
-            )
+            forecast_fraction = (
+                (forecast_high * heights[None, None]).sum(axis=2)
+                / np.maximum(
+                    (forecast_layer_eke * heights[None, None]).sum(axis=2),
+                    1e-30,
+                )
+            ).mean(axis=0)
             physical_values["near_cutoff_eke_fraction_ratio"][case] = np.divide(
                 forecast_fraction, truth_fraction,
                 out=np.full_like(forecast_fraction, np.nan), where=truth_fraction > 0,
@@ -658,10 +774,23 @@ def main():
             cross_sum += shell_sums(
                 forecast_h * np.conj(truth_h), shell, rfft_weight
             )
-            forecast_power += shell_sums(np.abs(forecast_h) ** 2, shell, rfft_weight)
+            mean_forecast_power += shell_sums(
+                np.abs(forecast_h) ** 2, shell, rfft_weight
+            )
+            forecast_power += shell_sums(
+                np.abs(forecast_members_h) ** 2, shell, rfft_weight
+            ).mean(axis=0)
             truth_power += shell_sums(np.abs(truth_h) ** 2, shell, rfft_weight)
-            error_power += shell_sums(np.abs(forecast_h - truth_h) ** 2, shell, rfft_weight)
-            forecast_eke += shell_sums(wv2 * np.abs(forecast_ph) ** 2, shell, rfft_weight)
+            error_power += shell_sums(
+                np.abs(forecast_members_h - truth_h[None]) ** 2,
+                shell,
+                rfft_weight,
+            ).mean(axis=0)
+            forecast_eke += shell_sums(
+                wv2 * np.abs(forecast_members_ph) ** 2,
+                shell,
+                rfft_weight,
+            ).mean(axis=0)
             truth_eke += shell_sums(wv2 * np.abs(truth_ph) ** 2, shell, rfft_weight)
 
         append_daily_rows(daily_rows, model, metric_arrays, days)
@@ -678,6 +807,14 @@ def main():
             baseline_nrmse = {
                 key: values[..., 0].copy() for key, values in metric_arrays.items()
             }
+
+        append_probabilistic_rows(
+            probabilistic_rows,
+            model,
+            probabilistic_values,
+            days,
+            member_counts[model],
+        )
 
         for metric, values in physical_values.items():
             for day_index, day in enumerate(days):
@@ -700,9 +837,9 @@ def main():
 
         coherence = np.divide(
             np.abs(cross_sum),
-            np.sqrt(forecast_power * truth_power),
+            np.sqrt(mean_forecast_power * truth_power),
             out=np.full_like(forecast_power, np.nan),
-            where=(forecast_power > 0) & (truth_power > 0),
+            where=(mean_forecast_power > 0) & (truth_power > 0),
         )
         power_ratio = np.divide(
             forecast_power, truth_power,
@@ -760,6 +897,7 @@ def main():
     breaks = pd.DataFrame(break_rows)
     wavenumber = pd.DataFrame(wavenumber_rows)
     physical = pd.DataFrame(physical_rows)
+    probabilistic = pd.DataFrame(probabilistic_rows)
     break_summary = summarize_breaks(breaks)
 
     daily.to_csv(csv_dir / "daily_skill.csv", index=False)
@@ -767,6 +905,7 @@ def main():
     break_summary.to_csv(csv_dir / "model_break_summary.csv", index=False)
     wavenumber.to_csv(csv_dir / "wavenumber_skill.csv", index=False)
     physical.to_csv(csv_dir / "physical_diagnostics.csv", index=False)
+    probabilistic.to_csv(csv_dir / "probabilistic_skill.csv", index=False)
 
     plot_daily_skill(daily, figure_dir / "01_weather_skill_vs_lead.png")
     plot_break_horizons(
@@ -784,6 +923,9 @@ def main():
         reference_h,
         figure_dir / "05_worst_case_snapshots.png",
     )
+    plot_probabilistic_skill(
+        probabilistic, figure_dir / "06_probabilistic_skill.png"
+    )
     write_summary(
         output / "failure_atlas_summary.md",
         daily,
@@ -793,12 +935,13 @@ def main():
     )
 
     evaluation_manifest = {
-        "evaluation": "deterministic_qg_failure_atlas",
+        "evaluation": "qg_failure_atlas",
         "forecast_manifest": str(manifest_path),
         "data_dir": str(args.data_dir.resolve()),
         "output_dir": str(output),
         "models": models,
         "model_labels": MODEL_LABELS,
+        "model_member_counts": member_counts,
         "n_cases": n_cases,
         "lead_days": lead_days,
         "weather_break_definition": (
@@ -820,8 +963,10 @@ def main():
             for model, (case, day) in worst_case_selections.items()
         },
         "interpretation": (
-            "Weather metrics assess event tracking before phase decorrelation. "
-            "EKE and spectral ratios assess physical realism after decorrelation."
+            "Weather metrics assess the ensemble-mean event trajectory before "
+            "phase decorrelation. Energy, PV-variance, and spectral power ratios "
+            "use member-level quantities averaged within each forecast case. "
+            "The probabilistic score is the fair finite-ensemble energy score."
         ),
         "censoring": (
             "Cases without a joint break by the final lead are right-censored; "

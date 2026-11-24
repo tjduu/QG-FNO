@@ -1,4 +1,4 @@
-"""Generate common extended deterministic forecasts for failure analysis."""
+"""Generate matched extended deterministic or ensemble forecasts."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ if str(REPO_ROOT) not in sys.path:
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Generate matched extended forecasts for deterministic models."
+        description="Generate matched extended forecasts for QG closure models."
     )
     parser.add_argument("--data-dir", type=Path, required=True)
     parser.add_argument(
@@ -30,19 +30,23 @@ def parse_args():
         nargs=4,
         required=True,
         metavar=("ID", "ARCH", "VARIANT", "WORKSPACE"),
-        help="Repeatable deterministic model definition; ARCH is cnn or fno.",
+        help="Repeatable model definition; ARCH is cnn or fno.",
     )
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--lead-days", type=int, default=90)
     parser.add_argument("--n-cases", type=int, default=50)
     parser.add_argument("--checkpoint", type=int, default=360)
     parser.add_argument("--steps-per-day", type=int, default=12)
+    parser.add_argument(
+        "--ensemble-members", type=int, default=20,
+        help="Members generated for stochastic variants (default: 20).",
+    )
     return parser.parse_args()
 
 
 def parse_model_specs(raw_specs):
     """Validate CLI model definitions and prepend the no-closure control."""
-    specs = [("no_closure", "none", None, None)]
+    specs = [("no_closure", "none", None, None, False)]
     seen = {"no_closure"}
     for name, architecture, variant, workspace in raw_specs:
         valid_characters = "abcdefghijklmnopqrstuvwxyz0123456789_"
@@ -59,7 +63,10 @@ def parse_model_specs(raw_specs):
         workspace_path = Path(workspace).expanduser()
         if not workspace_path.is_dir():
             raise FileNotFoundError(f"Missing workspace for {name}: {workspace_path}")
-        specs.append((name, architecture, variant, workspace_path.resolve()))
+        is_stochastic = variant.startswith("stochastic")
+        specs.append(
+            (name, architecture, variant, workspace_path.resolve(), is_stochastic)
+        )
         seen.add(name)
     return specs
 
@@ -102,8 +109,14 @@ def validate_existing(path: Path, expected_shape, expected_dtype):
 
 def main():
     args = parse_args()
-    if args.lead_days < 1 or args.n_cases < 1 or args.steps_per_day < 1:
-        raise ValueError("lead days, case count, and steps per day must be positive")
+    if (
+        args.lead_days < 1 or args.n_cases < 1
+        or args.steps_per_day < 1 or args.ensemble_members < 2
+    ):
+        raise ValueError(
+            "lead days, case count, and steps per day must be positive; "
+            "ensemble members must be at least two"
+        )
 
     data_root = args.data_dir.resolve() / "nx1024"
     model_path = data_root / "m.pkl"
@@ -114,7 +127,7 @@ def main():
     # Check all requested checkpoints before initializing JAX or starting any run.
     model_specs = parse_model_specs(args.model)
     model_dirs = {}
-    for name, architecture, variant, workspace in model_specs:
+    for name, architecture, variant, workspace, _is_stochastic in model_specs:
         if architecture != "none":
             model_dirs[name] = resolve_model_dir(
                 workspace, variant, architecture, args.checkpoint
@@ -152,7 +165,6 @@ def main():
     coarse_dt = fine_model.timestepper.dt * fine_model.grid.n_x // coarse_resolution
     lead_steps = args.lead_days * args.steps_per_day
     n_times = args.lead_days + 1
-    expected_shape = (1, n_times, 2, coarse_resolution, coarse_resolution // 2 + 1)
     expected_dtype = np.dtype(NP_COMPLEX_DTYPE)
 
     validation = np.load(validation_path, mmap_mode="r")
@@ -178,9 +190,22 @@ def main():
     print(f"Cases: {args.n_cases}; independent IC stride: {lead_steps} steps")
     print(f"Checkpoint: l{args.checkpoint}")
 
-    for name, architecture, variant, _workspace in model_specs:
+    member_counts = {
+        name: args.ensemble_members if is_stochastic else 1
+        for name, _architecture, _variant, _workspace, is_stochastic in model_specs
+    }
+    forecast_shapes = {
+        name: (
+            member_counts[name], n_times, 2,
+            coarse_resolution, coarse_resolution // 2 + 1,
+        )
+        for name in member_counts
+    }
+
+    for name, architecture, variant, _workspace, is_stochastic in model_specs:
         run_dir = forecast_root / name
         run_dir.mkdir(parents=True, exist_ok=True)
+        expected_shape = forecast_shapes[name]
         missing = [
             index for index in range(args.n_cases)
             if not validate_existing(
@@ -233,8 +258,12 @@ def main():
 
             def param_func(params, nontrain, qh, Mh, Rh, key):
                 q = jnp.fft.irfft2(qh)
+                inputs = Xscaler.standardise(q)
+                if is_stochastic:
+                    eta = jax.random.normal(key, q.shape, dtype=REAL_DTYPE)
+                    inputs = jnp.concatenate((inputs, eta), axis=0)
                 outputs, updated_nontrain = apply_closure(
-                    params, nontrain, Xscaler.standardise(q)[None]
+                    params, nontrain, inputs[None]
                 )
                 tendency = Mscaler.invert_standardisation(
                     outputs.astype(REAL_DTYPE)
@@ -249,21 +278,28 @@ def main():
 
         def forecast_one(qh):
             zeros = jnp.zeros_like(qh)
-            state = (
-                qh,
-                zeros,
-                zeros,
-                jax.random.PRNGKey(1),
-                0,
-                zeros,
-                trainable_variables,
-                non_trainable_variables,
-                None,
-                None,
-                None,
+
+            def compute_member(random_key):
+                state = (
+                    qh,
+                    zeros,
+                    zeros,
+                    random_key,
+                    0,
+                    zeros,
+                    trainable_variables,
+                    non_trainable_variables,
+                    None,
+                    None,
+                    None,
+                )
+                trajectory = integrate(state)[0]
+                return jnp.concatenate((qh[None], trajectory))
+
+            keys = jax.random.split(
+                jax.random.PRNGKey(1), member_counts[name]
             )
-            trajectory = integrate(state)[0]
-            return jnp.concatenate((qh[None], trajectory))[None]
+            return jax.vmap(compute_member)(keys)
 
         if requested_devices > 1:
             forecast_batch = jax.pmap(forecast_one, devices=devices)
@@ -300,7 +336,7 @@ def main():
         print(f"{name}: completed in {elapsed}s")
 
     manifest = {
-        "evaluation": "deterministic_failure_atlas_forecasts",
+        "evaluation": "qg_failure_atlas_forecasts",
         "git_commit": git_commit(),
         "data_dir": str(args.data_dir.resolve()),
         "validation_file": str(validation_path),
@@ -312,10 +348,13 @@ def main():
         "checkpoint": args.checkpoint,
         "initial_condition_indices": initial_indices.tolist(),
         "independent_initial_condition_stride_steps": lead_steps,
-        "forecast_shape": list(expected_shape),
+        "forecast_shapes": {
+            name: list(shape) for name, shape in forecast_shapes.items()
+        },
         "forecast_dtype": str(expected_dtype),
         "model_dirs": {name: str(path) for name, path in model_dirs.items()},
         "models": [item[0] for item in model_specs],
+        "model_member_counts": member_counts,
         "model_specs": [
             {
                 "id": name,
@@ -325,8 +364,10 @@ def main():
                 "model_dir": (
                     None if name == "no_closure" else str(model_dirs[name])
                 ),
+                "is_stochastic": is_stochastic,
+                "ensemble_members": member_counts[name],
             }
-            for name, architecture, variant, workspace in model_specs
+            for name, architecture, variant, workspace, is_stochastic in model_specs
         ],
         "jax_devices": [str(device) for device in devices],
         "cuda_visible_devices": os.environ.get("CUDA_VISIBLE_DEVICES"),

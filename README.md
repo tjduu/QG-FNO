@@ -345,3 +345,33 @@ whether each learned closure follows the truth's evolving total kinetic energy,
 near-cutoff energy share, and layerwise PV variance. Zero on its log-ratio axis
 means agreement with truth; +1 means ten times too much and -1 means ten times
 too little. Numerical NaN/Inf failure remains a separate diagnostic.
+
+### Stochastic CNN–FNO failure atlas
+
+The ensemble-aware launcher applies the same 90-day, 50-case, `l360` atlas to
+the stochastic CNN and stochastic FNO. It generates 20 matched members per
+case and includes the no-closure control automatically:
+
+```bash
+bash run_stochastic_failure_atlas.sh \
+  --data-dir "$PWD/data_32bit" \
+  --model stochastic_cnn cnn stochastic \
+    "$HOME/qg-runs/stochastic_weather_new" \
+  --model stochastic_fno_fp32 fno stochastic_fno_m16w24_fp32 \
+    "$HOME/qg-runs/stochastic_fno_m16w24_fp32_weather_new" \
+  --output-dir "$HOME/qg-runs/stochastic_cnn_fno_failure_atlas_90d" \
+  --lead-days 90 \
+  --n-cases 50 \
+  --checkpoint 360 \
+  --ensemble-members 20 \
+  --gpus 0,1
+```
+
+Weather correlation, normalized RMSE, and break horizons use the ensemble-mean
+trajectory. Physical ratios do not use that smoothed field: energy, PV
+variance, spectral power, and near-cutoff content are calculated for every
+member and averaged within each forecast case before cases are summarized.
+`probabilistic_skill.csv` and `06_probabilistic_skill.png` report the fair
+finite-ensemble energy score, accuracy term, dispersion reward, and ensemble-
+mean RMSE by spatial band. The 20-member raw forecasts require roughly 6–7 GiB
+for the two stochastic models plus the no-closure control.

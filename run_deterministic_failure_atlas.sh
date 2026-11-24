@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Read-only physical evaluation around any set of frozen deterministic checkpoints.
+# Read-only physical evaluation around deterministic or stochastic checkpoints.
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 DATA_DIR="${QG_DATA_DIR:-}"
 CNN_WORKSPACE=""
@@ -14,6 +14,7 @@ LEAD_DAYS=90
 N_CASES=50
 CHECKPOINT=360
 SKIP_FORECASTS=0
+ENSEMBLE_MEMBERS="${QG_ATLAS_ENSEMBLE_MEMBERS:-20}"
 MODEL_ARGS=()
 
 usage() {
@@ -37,6 +38,7 @@ Options:
   --lead-days N        Independent forecast length in days (default: 90)
   --n-cases N          Number of independent cases (default: 50)
   --checkpoint N       Frozen training checkpoint (default: 360)
+  --ensemble-members N Members for stochastic variants (default: 20)
   --skip-forecasts     Score already completed forecasts in output directory
   -h, --help           Show this help
 
@@ -86,6 +88,8 @@ while [[ $# -gt 0 ]]; do
         --n-cases=*) N_CASES="${1#*=}"; shift ;;
         --checkpoint) CHECKPOINT="$2"; shift 2 ;;
         --checkpoint=*) CHECKPOINT="${1#*=}"; shift ;;
+        --ensemble-members) ENSEMBLE_MEMBERS="$2"; shift 2 ;;
+        --ensemble-members=*) ENSEMBLE_MEMBERS="${1#*=}"; shift ;;
         --skip-forecasts) SKIP_FORECASTS=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) echo "Unknown argument: $1" >&2; usage >&2; exit 2 ;;
@@ -150,6 +154,9 @@ done
 if ! command -v python >/dev/null 2>&1; then
     echo "python was not found. Activate qg_env first." >&2; exit 2
 fi
+if [[ ! "$ENSEMBLE_MEMBERS" =~ ^[0-9]+$ ]] || [[ "$ENSEMBLE_MEMBERS" -lt 2 ]]; then
+    echo "--ensemble-members must be an integer of at least two." >&2; exit 2
+fi
 if [[ -z "$OUTPUT_DIR" ]]; then
     OUTPUT_DIR="$HOME/qg-runs/deterministic_failure_atlas_$(date '+%Y%m%d_%H%M%S')"
 fi
@@ -174,8 +181,9 @@ export PYTHONUNBUFFERED=1 KERAS_BACKEND=jax CUDA_VISIBLE_DEVICES="$GPU_IDS"
 export QG_NUM_GPUS="${#QG_GPU_ARRAY[@]}" QG_ENABLE_X64=0 QG_MIXED_PRECISION=1
 export XLA_PYTHON_CLIENT_PREALLOCATE=false
 
-echo "Deterministic QG failure atlas"
+echo "QG failure atlas"
 echo "Forecast lead: $LEAD_DAYS days; cases: $N_CASES; checkpoint: l$CHECKPOINT"
+echo "Stochastic ensemble members: $ENSEMBLE_MEMBERS"
 echo "GPU(s): $GPU_IDS; output: $OUTPUT_DIR"
 echo "Models: ${SEEN_MODEL_IDS[*]} (plus no_closure)"
 echo "Started: $(date --iso-8601=seconds)"
@@ -186,7 +194,8 @@ if [[ "$SKIP_FORECASTS" -ne 1 ]]; then
     python -u scripts/eval/generate_failure_atlas_forecasts.py \
         --data-dir "$DATA_DIR" "${MODEL_ARGS[@]}" \
         --output-dir "$OUTPUT_DIR" --lead-days "$LEAD_DAYS" \
-        --n-cases "$N_CASES" --checkpoint "$CHECKPOINT"
+        --n-cases "$N_CASES" --checkpoint "$CHECKPOINT" \
+        --ensemble-members "$ENSEMBLE_MEMBERS"
     FORECAST_SECONDS="$(($(date +%s) - STARTED))"
 else
     echo "Forecast generation skipped; existing manifest will be validated."

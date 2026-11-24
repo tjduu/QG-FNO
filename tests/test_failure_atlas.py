@@ -75,11 +75,13 @@ def test_model_registry_prepends_control_and_preserves_order(tmp_path):
     specs = parse_model_specs(
         [
             ("cnn", "cnn", "deterministic", str(cnn)),
-            ("new_fno", "fno", "deterministic_fno_new", str(fno)),
+            ("new_fno", "fno", "stochastic_fno_new", str(fno)),
         ]
     )
     assert [item[0] for item in specs] == ["no_closure", "cnn", "new_fno"]
     assert specs[2][3] == fno.resolve()
+    assert specs[1][4] is False
+    assert specs[2][4] is True
 
 
 @pytest.mark.parametrize(
