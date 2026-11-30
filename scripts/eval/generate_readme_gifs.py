@@ -11,6 +11,8 @@ from PIL import Image, ImageDraw, ImageFont
 MODELS = ("no_closure", "standard_fno")
 TITLES = ("Coarse QG", "Coarse QG + Standard FNO")
 FILENAMES = ("coarse.gif", "coarse_fno.gif")
+ERROR_TITLES = ("Coarse QG vs. Reference", "Standard FNO vs. Reference")
+ERROR_FILENAMES = ("coarse_error.gif", "coarse_fno_error.gif")
 LEAD_DAYS = 90
 GRID_SIZE = 64
 SPECTRAL_SHAPE = (2, GRID_SIZE, GRID_SIZE // 2 + 1)
@@ -84,18 +86,17 @@ def color_palette():
     return [*ramp.ravel().tolist(), *(channel for color in ui for channel in color), *([0] * 39)]
 
 
-def render_gif(path, fields, titles, limit, case):
+def render_gif(path, field, title, limit, case, *, difference=False):
     palette = color_palette()
     title_font = ImageFont.load_default(size=17)
     label_font = ImageFont.load_default(size=12)
-    width = len(fields) * (MAP_SIZE + MARGIN) + MARGIN
+    width = MAP_SIZE + 2 * MARGIN
     template = Image.new("P", (width, MAP_TOP + MAP_SIZE + 58), BACKGROUND)
     template.putpalette(palette)
     draw = ImageDraw.Draw(template)
-    lefts = [MARGIN + index * (MAP_SIZE + MARGIN) for index in range(len(fields))]
-    for left, title in zip(lefts, titles):
-        draw.text((left, 10), title, fill=INK, font=title_font)
-    draw.text((MARGIN, 34), f"Upper-layer PV  |  Case {case}", fill=MUTED, font=label_font)
+    draw.text((MARGIN, 10), title, fill=INK, font=title_font)
+    subtitle = "Upper-layer PV error" if difference else "Upper-layer PV"
+    draw.text((MARGIN, 34), f"{subtitle}  |  Case {case}", fill=MUTED, font=label_font)
 
     bar_y = MAP_TOP + MAP_SIZE + 10
     bar_left = (width - MAP_SIZE) // 2
@@ -105,17 +106,17 @@ def render_gif(path, fields, titles, limit, case):
     draw.text((bar_left, bar_y + 15), f"{-limit:.2e}", fill=MUTED, font=label_font)
     draw.text((width // 2, bar_y + 15), "0", fill=MUTED, font=label_font, anchor="mt")
     draw.text((bar_left + MAP_SIZE, bar_y + 15), f"{limit:.2e}", fill=MUTED, font=label_font, anchor="rt")
-    draw.text((width // 2, bar_y + 31), "PV anomaly (s^-1)", fill=MUTED, font=label_font, anchor="mt")
+    quantity = "Forecast minus reference (s^-1)" if difference else "PV anomaly (s^-1)"
+    draw.text((width // 2, bar_y + 31), quantity, fill=MUTED, font=label_font, anchor="mt")
 
     frames = []
-    for day, daily_fields in enumerate(zip(*fields)):
+    for day, pv in enumerate(field):
         frame = template.copy()
-        for left, pv in zip(lefts, daily_fields):
-            scaled = np.rint(119.5 * (1 + np.clip(pv[::-1] / limit, -1, 1))).astype(np.uint8)
-            # Interpolate once, then double display pixels to keep GIFs compact.
-            panel = Image.fromarray(scaled).resize((128, 128), Image.Resampling.BILINEAR)
-            panel = panel.resize((MAP_SIZE, MAP_SIZE), Image.Resampling.NEAREST)
-            frame.paste(panel, (left, MAP_TOP))
+        scaled = np.rint(119.5 * (1 + np.clip(pv[::-1] / limit, -1, 1))).astype(np.uint8)
+        # Interpolate once, then double display pixels to keep GIFs compact.
+        panel = Image.fromarray(scaled).resize((128, 128), Image.Resampling.BILINEAR)
+        panel = panel.resize((MAP_SIZE, MAP_SIZE), Image.Resampling.NEAREST)
+        frame.paste(panel, (MARGIN, MAP_TOP))
         ImageDraw.Draw(frame).text(
             (width - MARGIN, 34), f"Day {day:02d} / {LEAD_DAYS}",
             fill=INK, font=label_font, anchor="rt",
@@ -132,29 +133,33 @@ def main():
     parser.add_argument("--atlas-dir", type=Path, required=True, help="Completed deterministic failure atlas")
     parser.add_argument("--output-dir", type=Path, required=True, help="Directory for the GIFs")
     parser.add_argument("--case", type=int, default=1, help="Zero-based atlas case index (default: 1)")
-    parser.add_argument("--data-dir", type=Path, help="Data root containing nx1024/ for a three-way GIF")
+    parser.add_argument("--data-dir", type=Path, help="Data root containing nx1024/ for the two error GIFs")
     args = parser.parse_args()
 
     fields, initial_index, steps_per_day, initial_state = load_pair(args.atlas_dir, args.case)
     reference = None
     if args.data_dir is not None:
         reference = load_reference(args.data_dir, initial_index, steps_per_day, initial_state)
-    limit = float(np.percentile(np.abs(fields), 99))
-    if not np.isfinite(limit) or limit <= 0:
+    pv_limit = float(np.percentile(np.abs(fields), 99))
+    if not np.isfinite(pv_limit) or pv_limit <= 0:
         raise ValueError("Could not determine a positive shared colour scale.")
     args.output_dir.mkdir(parents=True, exist_ok=True)
+    print(f"Atlas case {args.case}, validation index {initial_index}, shared PV limit ±{pv_limit:.3e} s^-1")
     for filename, title, field in zip(FILENAMES, TITLES, fields):
         path = args.output_dir / filename
-        render_gif(path, (field,), (title,), limit, args.case)
+        render_gif(path, field, title, pv_limit, args.case)
         print(f"{path} ({path.stat().st_size / 1024**2:.2f} MiB)")
     if reference is not None:
-        path = args.output_dir / "coarse_fno_reference.gif"
-        render_gif(
-            path, (fields[0], reference, fields[1]),
-            (TITLES[0], "Fine reference on coarse grid", TITLES[1]), limit, args.case,
-        )
-        print(f"{path} ({path.stat().st_size / 1024**2:.2f} MiB)")
-    print(f"Atlas case {args.case}, validation index {initial_index}, shared PV limit ±{limit:.3e} s^-1")
+        errors = [field - reference for field in fields]
+        magnitudes = np.abs(errors)
+        error_limit = float(np.percentile(magnitudes, 99))
+        if error_limit == 0:
+            error_limit = float(magnitudes.max()) or pv_limit
+        print(f"Shared PV error limit ±{error_limit:.3e} s^-1")
+        for filename, title, error in zip(ERROR_FILENAMES, ERROR_TITLES, errors):
+            path = args.output_dir / filename
+            render_gif(path, error, title, error_limit, args.case, difference=True)
+            print(f"{path} ({path.stat().st_size / 1024**2:.2f} MiB)")
 
 
 if __name__ == "__main__":

@@ -42,7 +42,7 @@ The small model-specific files are intentional wrappers around
 | `run_deterministic_ensemble_failure_atlas.sh` | Deterministic input-noise ensemble atlas |
 | `run_stochastic_failure_atlas.sh` | 20-member stochastic atlas |
 | `run_generate_5_figures.sh` | Generate the five report figures from completed evaluations |
-| `run_generate_readme_gifs.sh` | Render paired 90-day coarse QG and Standard FNO animations from saved atlas forecasts |
+| `run_generate_readme_gifs.sh` | Render paired 90-day forecasts and, with reference data, their signed PV errors |
 
 Use `-h` or `--help` on a launcher for its complete arguments. Detailed model
 history, parameter counts, and server examples are retained in

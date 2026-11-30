@@ -140,8 +140,8 @@ on 30-day rollouts. This is a selected example (case 1, zero-based).
 The no-closure forecast met the upper-layer high-band weather-break criterion
 on day 49. The FNO forecast had no joint weather break by day 90 in this case.
 
-To regenerate the pair and add a synchronized comparison with the fine-grid
-reference mapped to the coarse grid, activate your QG environment and run
+To regenerate the two forecasts and render two error animations against the
+fine-grid reference mapped to the coarse grid, activate your QG environment and run
 the following from the repository root. Rendering uses NumPy and Pillow
 (10.1 or newer).
 
@@ -153,11 +153,19 @@ bash workflows/run_generate_readme_gifs.sh \
 
 The forecast directory must include `forecast_manifest.json` and the raw
 `forecasts/no_closure` and `forecasts/standard_fno` arrays. The script writes
-`coarse.gif`, `coarse_fno.gif`, and `coarse_fno_reference.gif` to `docs/media/`.
-The three-panel GIF places the reference between the two forecasts and uses
-one colour scale for all three panels. Omit `--data-dir` to regenerate only the
-two forecast GIFs. Use `--case` and `--output-dir` to save a different example
-separately.
+the following files to `docs/media/`.
+
+| GIF | Upper-layer PV field |
+| --- | --- |
+| `coarse.gif` | Coarse QG forecast |
+| `coarse_fno.gif` | Coarse QG forecast with Standard FNO |
+| `coarse_error.gif` | Coarse QG minus reference |
+| `coarse_fno_error.gif` | Coarse QG with Standard FNO minus reference |
+
+The two error animations use the same zero-centred colour scale. Red means
+the forecast PV exceeds the reference and blue means it falls below. Omit
+`--data-dir` to regenerate only the two forecast GIFs. Use `--case` and
+`--output-dir` to save a different example separately.
 
 ## Precision defaults
 
