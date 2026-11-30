@@ -220,7 +220,7 @@ echo "Forecast lead: $LEAD_DAYS days; cases: $N_CASES; checkpoint: l$CHECKPOINT"
 echo "Stochastic ensemble members: $ENSEMBLE_MEMBERS"
 if [[ "$DETERMINISTIC_ENSEMBLE" -eq 1 ]]; then
     echo "Deterministic ensemble members: $ENSEMBLE_MEMBERS"
-    echo "Deterministic noise: input=$DETERMINISTIC_INPUT_NOISE_STD, output=$DETERMINISTIC_OUTPUT_NOISE_STD, seed=$DETERMINISTIC_NOISE_SEED"
+    echo "Deterministic input noise: std=$DETERMINISTIC_INPUT_NOISE_STD, seed=$DETERMINISTIC_NOISE_SEED; output noise: none"
 fi
 echo "GPU(s): $GPU_IDS; output: $OUTPUT_DIR"
 echo "Models: ${SEEN_MODEL_IDS[*]} (plus no_closure)"
