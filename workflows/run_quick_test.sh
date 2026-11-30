@@ -3,6 +3,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 WORKSPACE_DIR="${QG_WORKSPACE_DIR:-$PWD}"
 DATA_DIR_OVERRIDE="${QG_DATA_DIR:-}"
 
@@ -25,7 +26,7 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         -h|--help)
-            echo "Usage: bash run_quick_test.sh [--workspace DIR] [--data-dir DIR]"
+            echo "Usage: bash workflows/run_quick_test.sh [--workspace DIR] [--data-dir DIR]"
             echo ""
             echo "Runs synthetic checks, four tiny optimizer updates, and"
             echo "two one-day ensemble forecasts without touching full-run models."
@@ -56,9 +57,9 @@ if [[ -z "$DATA_DIR_OVERRIDE" ]]; then
     # repository. Fall back to the original generated data. Workspace-local
     # copies are also considered for cluster layouts that separate code/data.
     for candidate in \
-        "$SCRIPT_DIR/data_32bit" \
+        "$REPO_ROOT/data_32bit" \
         "$WORKSPACE_DIR/data_32bit" \
-        "$SCRIPT_DIR/data" \
+        "$REPO_ROOT/data" \
         "$WORKSPACE_DIR/data"; do
         if has_complete_dataset "$candidate"; then
             DATA_DIR_OVERRIDE="$candidate"
@@ -107,8 +108,8 @@ run_timed_stage() {
     fi
 }
 
-cd "$SCRIPT_DIR"
-export PYTHONPATH="$SCRIPT_DIR:${PYTHONPATH:-}"
+cd "$REPO_ROOT"
+export PYTHONPATH="$REPO_ROOT:${PYTHONPATH:-}"
 export PYTHONUNBUFFERED=1
 export QG_DATA_DIR="$DATA_DIR_OVERRIDE"
 export QG_MODEL_DIR="$QUICK_ROOT/models"

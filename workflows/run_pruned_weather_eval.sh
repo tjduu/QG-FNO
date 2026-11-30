@@ -6,6 +6,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 DATA_DIR="${QG_DATA_DIR:-}"
 DETERMINISTIC_WORKSPACE=""
 STOCHASTIC_WORKSPACE=""
@@ -18,7 +19,7 @@ BOOTSTRAP_BLOCK_SIZE=2
 
 usage() {
     cat <<'EOF'
-Usage: bash run_pruned_weather_eval.sh [options]
+Usage: bash workflows/run_pruned_weather_eval.sh [options]
 
 Required:
   --deterministic-workspace DIR  Completed deterministic weather workspace
@@ -36,7 +37,7 @@ Options:
   -h, --help              Show this help
 
 Example:
-  bash run_pruned_weather_eval.sh \
+  bash workflows/run_pruned_weather_eval.sh \
     --data-dir "$PWD/data_32bit" \
     --deterministic-workspace "$HOME/qg-runs/deterministic_weather_new" \
     --stochastic-workspace "$HOME/qg-runs/stochastic_weather_new" \
@@ -74,7 +75,7 @@ has_reference_data() {
 }
 
 if [[ -z "$DATA_DIR" ]]; then
-    for candidate in "$SCRIPT_DIR/data_32bit" "$SCRIPT_DIR/data"; do
+    for candidate in "$REPO_ROOT/data_32bit" "$REPO_ROOT/data"; do
         if has_reference_data "$candidate"; then
             DATA_DIR="$candidate"
             break
@@ -114,8 +115,8 @@ LOG_FILE="$OUTPUT_DIR/logs/evaluation.log"
 STARTED="$(date +%s)"
 exec > >(tee -a "$LOG_FILE") 2>&1
 
-cd "$SCRIPT_DIR"
-export PYTHONPATH="$SCRIPT_DIR:${PYTHONPATH:-}"
+cd "$REPO_ROOT"
+export PYTHONPATH="$REPO_ROOT:${PYTHONPATH:-}"
 export KERAS_BACKEND=jax
 export XLA_PYTHON_CLIENT_PREALLOCATE=false
 

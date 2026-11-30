@@ -406,7 +406,7 @@ def figure_3(
         ax.axhline(0.0, color="#222222", linewidth=0.9, linestyle=(0, (4, 2)))
         add_lead_markers(ax)
         ax.set_title(title)
-        ax.set_ylabel("$\log_{10}$(forecast/reference)")
+        ax.set_ylabel(r"$\log_{10}$(forecast/reference)")
         panel_label(ax, chr(ord("a") + index))
     for ax in axes[1]:
         ax.set_xlabel("Forecast lead (days)")
@@ -590,10 +590,11 @@ def figure_5(
         for position, value in zip(positions, values):
             ax.text(position, value + 0.025, f"{round(50 * value):.0f}/50", ha="center", va="bottom", fontsize=7)
     ax.set_xticks(x, configurations)
-    ax.set_ylim(0, 1.12)
+    # Leave a clean header band for the two-colour key and the 50/50 labels.
+    ax.set_ylim(0, 1.25)
     ax.set_ylabel("Fraction broken by day 90")
     ax.set_title("Upper-layer high-band breaks")
-    ax.legend(frameon=False, loc="upper left")
+    ax.legend(frameon=False, loc="upper center", ncol=2)
     ax.grid(axis="y", color="#D9D9D9", linewidth=0.5, alpha=0.65)
     panel_label(ax, "d")
 

@@ -3,6 +3,7 @@ set -euo pipefail
 
 # Read-only physical evaluation around deterministic or stochastic checkpoints.
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 DATA_DIR="${QG_DATA_DIR:-}"
 CNN_WORKSPACE=""
 STANDARD_FNO_WORKSPACE=""
@@ -22,7 +23,7 @@ MODEL_ARGS=()
 
 usage() {
     cat <<'EOF'
-Usage: bash run_deterministic_failure_atlas.sh [options]
+Usage: bash workflows/run_deterministic_failure_atlas.sh [options]
 
 Required (repeat once per trained model):
   --model ID ARCH VARIANT DIR
@@ -54,7 +55,7 @@ Options:
   -h, --help           Show this help
 
 Example:
-  bash run_deterministic_failure_atlas.sh \
+  bash workflows/run_deterministic_failure_atlas.sh \
     --data-dir "$PWD/data_32bit" \
     --model cnn cnn deterministic "$HOME/qg-runs/deterministic_weather_new" \
     --model standard_fno fno deterministic_fno "$HOME/qg-runs/deterministic_fno_weather_new" \
@@ -118,7 +119,7 @@ has_reference_data() {
     [[ -r "$1/nx1024/m.pkl" ]] && [[ -r "$1/nx1024/validation_data.npy" ]]
 }
 if [[ -z "$DATA_DIR" ]]; then
-    for candidate in "$SCRIPT_DIR/data_32bit" "$SCRIPT_DIR/data"; do
+    for candidate in "$REPO_ROOT/data_32bit" "$REPO_ROOT/data"; do
         if has_reference_data "$candidate"; then DATA_DIR="$candidate"; break; fi
     done
 fi
@@ -209,8 +210,8 @@ mkdir -p "$OUTPUT_DIR/logs"
 LOG_FILE="$OUTPUT_DIR/logs/failure_atlas.log"
 TIMING_FILE="$OUTPUT_DIR/timings.tsv"
 exec > >(tee -a "$LOG_FILE") 2>&1
-cd "$SCRIPT_DIR"
-export PYTHONPATH="$SCRIPT_DIR:${PYTHONPATH:-}"
+cd "$REPO_ROOT"
+export PYTHONPATH="$REPO_ROOT:${PYTHONPATH:-}"
 export PYTHONUNBUFFERED=1 KERAS_BACKEND=jax CUDA_VISIBLE_DEVICES="$GPU_IDS"
 export QG_NUM_GPUS="${#QG_GPU_ARRAY[@]}" QG_ENABLE_X64=0 QG_MIXED_PRECISION=1
 export XLA_PYTHON_CLIENT_PREALLOCATE=false

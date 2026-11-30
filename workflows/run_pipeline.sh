@@ -2,13 +2,14 @@
 
 ################################################################################
 # QG Closure Pipeline
-# Usage: bash run_pipeline.sh [--workspace DIR] [stage_start] [stage_end]
-# Example: bash run_pipeline.sh --workspace /scratch/myrun 0 4  (run all)
+# Usage: bash workflows/run_pipeline.sh [--workspace DIR] [stage_start] [stage_end]
+# Example: bash workflows/run_pipeline.sh --workspace /scratch/myrun 0 4  (run all)
 ################################################################################
 
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 WORKSPACE_DIR="${QG_WORKSPACE_DIR:-$PWD}"
 
 POSITIONAL_ARGS=()
@@ -23,7 +24,7 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         -h|--help)
-            echo "Usage: bash run_pipeline.sh [--workspace DIR] [stage_start] [stage_end]"
+            echo "Usage: bash workflows/run_pipeline.sh [--workspace DIR] [stage_start] [stage_end]"
             echo ""
             echo "Options:"
             echo "  -w, --workspace DIR  Writable workspace for outputs (data/models/figures)"
@@ -44,11 +45,11 @@ done
 
 set -- "${POSITIONAL_ARGS[@]}"
 
-cd "$SCRIPT_DIR"
+cd "$REPO_ROOT"
 
 # Environment
 # Make qg_closure importable (filesystem is read-only, so we use PYTHONPATH)
-export PYTHONPATH="/workspace/git:$PYTHONPATH"
+export PYTHONPATH="$REPO_ROOT:${PYTHONPATH:-}"
 export PYTHONUNBUFFERED=1
 
 export QG_DATA_DIR="${QG_DATA_DIR:-$WORKSPACE_DIR/data}"
@@ -71,7 +72,7 @@ log_msg "[$(date '+%H:%M:%S')] Installing dependencies..."
 # pip install -q numpy scipy matplotlib pandas cmocean natsort h5py tensorflow keras jax jaxlib 2>&1 | tee -a "$LOG_FILE"
 
 # Make qg_closure importable (filesystem is read-only, so we use PYTHONPATH)
-# export PYTHONPATH="/workspace/git:$PYTHONPATH"
+# PYTHONPATH points to the repository root so the package is importable.
 
 # Stages
 STAGE_START="${1:-0}"

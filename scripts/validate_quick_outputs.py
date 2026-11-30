@@ -1,4 +1,4 @@
-"""Validate artifacts produced by run_quick_test.sh."""
+"""Validate artifacts produced by workflows/run_quick_test.sh."""
 
 import os
 from pathlib import Path

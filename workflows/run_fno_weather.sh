@@ -5,8 +5,9 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 if [[ $# -lt 1 ]] || [[ "$1" != "deterministic" && "$1" != "stochastic" ]]; then
-    echo "Usage: bash run_fno_weather.sh {deterministic|stochastic} [options]" >&2
+    echo "Usage: bash workflows/run_fno_weather.sh {deterministic|stochastic} [options]" >&2
     exit 2
 fi
 MODE="$1"
@@ -57,7 +58,7 @@ SKIP_MEMORY_PROBE=0
 
 usage() {
     cat <<EOF
-Usage: bash run_fno_weather.sh $MODE [options]
+Usage: bash workflows/run_fno_weather.sh $MODE [options]
 
 Options:
   --data-dir DIR       Data root containing nx1024/ (default: auto-detect)
@@ -69,7 +70,7 @@ Options:
   -h, --help           Show this help
 
 Example:
-  bash run_${VARIANT}_weather.sh \\
+  bash workflows/run_${VARIANT}_weather.sh \\
     --data-dir "\$PWD/data_32bit" \\
     --workspace "\$HOME/qg-runs/${VARIANT}_weather_new"
 EOF
@@ -98,7 +99,7 @@ has_complete_dataset() {
 }
 
 if [[ -z "$DATA_DIR" ]]; then
-    for candidate in "$SCRIPT_DIR/data_32bit" "$SCRIPT_DIR/data"; do
+    for candidate in "$REPO_ROOT/data_32bit" "$REPO_ROOT/data"; do
         if has_complete_dataset "$candidate"; then
             DATA_DIR="$candidate"
             break
@@ -138,8 +139,8 @@ if [[ "$MODE" == "stochastic" ]]; then
 fi
 
 exec > >(tee -a "$LOG_FILE") 2>&1
-cd "$SCRIPT_DIR"
-export PYTHONPATH="$SCRIPT_DIR:${PYTHONPATH:-}"
+cd "$REPO_ROOT"
+export PYTHONPATH="$REPO_ROOT:${PYTHONPATH:-}"
 export PYTHONUNBUFFERED=1
 export KERAS_BACKEND=jax
 export CUDA_VISIBLE_DEVICES="$GPU_IDS"

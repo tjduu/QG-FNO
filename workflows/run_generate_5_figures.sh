@@ -2,6 +2,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 DETERMINISTIC_ATLAS="${QG_DETERMINISTIC_ATLAS:-$HOME/qg-runs/deterministic_failure_atlas_90d}"
 MATCHED_ATLAS="${QG_MATCHED_ATLAS:-$HOME/qg-runs/matched_input_noise_ensemble_atlas_90d}"
 WEATHER_EVALUATION="${QG_WEATHER_EVALUATION:-$HOME/qg-runs/weather_evaluation}"
@@ -9,7 +10,7 @@ OUTPUT_DIR="${QG_FIGURE_OUTPUT:-$HOME/qg-runs/5_figures}"
 
 usage() {
     cat <<'EOF'
-Usage: bash run_generate_5_figures.sh [options]
+Usage: bash workflows/run_generate_5_figures.sh [options]
 
 Options:
   --deterministic-atlas DIR  Original 90-day deterministic failure atlas
@@ -53,7 +54,7 @@ mkdir -p "$OUTPUT_DIR"
 export MPLCONFIGDIR="${MPLCONFIGDIR:-/tmp/qg_matplotlib_${USER:-user}}"
 mkdir -p "$MPLCONFIGDIR"
 
-cd "$SCRIPT_DIR"
+cd "$REPO_ROOT"
 python -u scripts/eval/generate_report_figures.py \
     --deterministic-atlas "$DETERMINISTIC_ATLAS" \
     --matched-atlas "$MATCHED_ATLAS" \

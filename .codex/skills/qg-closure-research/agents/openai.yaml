@@ -1,0 +1,4 @@
+interface:
+  display_name: "QG Closure Research"
+  short_description: "Trace the QG closure paper, model, training, and configuration."
+  default_prompt: "Use $qg-closure-research to explain this repository or answer a research question by tracing the paper claim to equations, code, and configuration."

@@ -1,6 +1,8 @@
-data/
-models/
-# Server generated data & models
+# macOS and local tool state
+.DS_Store
+.pytest_cache/
+
+# Server-generated data, models, and outputs
 data/
 data_32bit/
 models/
