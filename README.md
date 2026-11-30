@@ -1,9 +1,11 @@
 # QG-FNO
 
-Online deterministic and stochastic neural closures for a two-layer
-quasi-geostrophic model. The repository contains the original CNN closure,
-Equinox Fourier neural operator (FNO) variants, online training pipelines, and
-the matched weather/failure-atlas evaluation used in the project report.
+QG-FNO builds on the [code](https://github.com/mtbrolly/qg_closure) accompanying
+[Brolly (2026), *Stochasticity and probabilistic trajectory scoring are essential
+for data-driven closures of chaotic systems*](https://doi.org/10.1073/pnas.2609143123).
+It adds deterministic and stochastic Fourier neural operator (FNO) closures
+for the two-layer quasi-geostrophic model and compares them with CNN closures
+using the same online training and forecast evaluation pipeline.
 
 ## Repository layout
 
@@ -15,8 +17,8 @@ workflows/    Reproducible shell launchers for server runs
 docs/         Detailed experiment notes and recorded configurations
 ```
 
-Generated data, checkpoints, logs, and figures are intentionally excluded from
-Git.
+Large generated datasets, checkpoints, logs, and evaluation figures stay
+outside Git. The README demo GIFs live in `docs/media/`.
 
 ## Installation
 
@@ -124,6 +126,38 @@ bash workflows/run_generate_5_figures.sh \
   --weather-evaluation "$HOME/qg-runs/weather_evaluation" \
   --output-dir "$HOME/qg-runs/5_figures"
 ```
+
+## Bonus: 90-day QG forecast
+
+| Coarse QG without closure | Coarse QG with Standard FNO |
+| :---: | :---: |
+| ![Upper-layer PV forecast without closure](docs/media/coarse.gif) | ![Upper-layer PV forecast with Standard FNO closure](docs/media/coarse_fno.gif) |
+
+Daily upper-layer potential vorticity (PV) anomalies on the same $64\times64$
+grid, from the same initial condition and with a fixed shared colour scale.
+The FNO is deterministic ($m=16$, $W=12$), using the checkpoint trained
+on 30-day rollouts. This is a selected example (case 1, zero-based).
+The no-closure forecast met the upper-layer high-band weather-break criterion
+on day 49. The FNO forecast had no joint weather break by day 90 in this case.
+
+To regenerate the pair and add a synchronized comparison with the fine-grid
+reference mapped to the coarse grid, activate your QG environment and run
+the following from the repository root. Rendering uses NumPy and Pillow
+(10.1 or newer).
+
+```bash
+bash workflows/run_generate_readme_gifs.sh \
+  --atlas-dir "$HOME/qg-runs/deterministic_failure_atlas_90d" \
+  --data-dir "$PWD/data_32bit"
+```
+
+The forecast directory must include `forecast_manifest.json` and the raw
+`forecasts/no_closure` and `forecasts/standard_fno` arrays. The script writes
+`coarse.gif`, `coarse_fno.gif`, and `coarse_fno_reference.gif` to `docs/media/`.
+The three-panel GIF places the reference between the two forecasts and uses
+one colour scale for all three panels. Omit `--data-dir` to regenerate only the
+two forecast GIFs. Use `--case` and `--output-dir` to save a different example
+separately.
 
 ## Precision defaults
 
