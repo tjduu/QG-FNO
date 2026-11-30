@@ -375,3 +375,21 @@ member and averaged within each forecast case before cases are summarized.
 finite-ensemble energy score, accuracy term, dispersion reward, and ensemble-
 mean RMSE by spatial band. The 20-member raw forecasts require roughly 6–7 GiB
 for the two stochastic models plus the no-closure control.
+
+### Five report figures
+
+Generate the five Section 4 figures from the completed deterministic atlas,
+matched ensemble atlas, and focused 30-day evaluation:
+
+```bash
+bash run_generate_5_figures.sh \
+  --deterministic-atlas "$HOME/qg-runs/deterministic_failure_atlas_90d" \
+  --matched-atlas "$HOME/qg-runs/matched_input_noise_ensemble_atlas_90d" \
+  --weather-evaluation "$HOME/qg-runs/weather_evaluation" \
+  --output-dir "$HOME/qg-runs/5_figures"
+```
+
+The `5_figures` folder contains each figure as a vector PDF and 300-dpi PNG,
+the exact plotting rows under `figure_data/`, and a README with captions and
+comparison limits. The launcher verifies that the two 90-day atlases use the
+same 50 initial states and the `l360` checkpoint before plotting.
