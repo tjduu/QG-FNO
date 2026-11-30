@@ -15,6 +15,10 @@ N_CASES=50
 CHECKPOINT=360
 SKIP_FORECASTS=0
 ENSEMBLE_MEMBERS="${QG_ATLAS_ENSEMBLE_MEMBERS:-20}"
+DETERMINISTIC_ENSEMBLE=0
+DETERMINISTIC_INPUT_NOISE_STD="${QG_DETERMINISTIC_INPUT_NOISE_STD:-}"
+DETERMINISTIC_OUTPUT_NOISE_STD="${QG_DETERMINISTIC_OUTPUT_NOISE_STD:-}"
+DETERMINISTIC_NOISE_SEED="${QG_DETERMINISTIC_NOISE_SEED:-1}"
 MODEL_ARGS=()
 
 usage() {
@@ -38,7 +42,16 @@ Options:
   --lead-days N        Independent forecast length in days (default: 90)
   --n-cases N          Number of independent cases (default: 50)
   --checkpoint N       Frozen training checkpoint (default: 360)
-  --ensemble-members N Members for stochastic variants (default: 20)
+  --ensemble-members N Members for ensemble variants (default: 20)
+  --deterministic-ensemble
+                       Generate the same number of noise-perturbed members for
+                       deterministic CNN/FNO models
+  --deterministic-input-noise-std X
+                       Input noise in standardized PV units
+  --deterministic-output-noise-std X
+                       Output noise in standardized closure-increment units
+  --deterministic-noise-seed N
+                       Shared deterministic ensemble seed (default: 1)
   --skip-forecasts     Score already completed forecasts in output directory
   -h, --help           Show this help
 
@@ -90,6 +103,17 @@ while [[ $# -gt 0 ]]; do
         --checkpoint=*) CHECKPOINT="${1#*=}"; shift ;;
         --ensemble-members) ENSEMBLE_MEMBERS="$2"; shift 2 ;;
         --ensemble-members=*) ENSEMBLE_MEMBERS="${1#*=}"; shift ;;
+        --deterministic-ensemble) DETERMINISTIC_ENSEMBLE=1; shift ;;
+        --deterministic-input-noise-std)
+            DETERMINISTIC_INPUT_NOISE_STD="$2"; shift 2 ;;
+        --deterministic-input-noise-std=*)
+            DETERMINISTIC_INPUT_NOISE_STD="${1#*=}"; shift ;;
+        --deterministic-output-noise-std)
+            DETERMINISTIC_OUTPUT_NOISE_STD="$2"; shift 2 ;;
+        --deterministic-output-noise-std=*)
+            DETERMINISTIC_OUTPUT_NOISE_STD="${1#*=}"; shift ;;
+        --deterministic-noise-seed) DETERMINISTIC_NOISE_SEED="$2"; shift 2 ;;
+        --deterministic-noise-seed=*) DETERMINISTIC_NOISE_SEED="${1#*=}"; shift ;;
         --skip-forecasts) SKIP_FORECASTS=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) echo "Unknown argument: $1" >&2; usage >&2; exit 2 ;;
@@ -157,6 +181,23 @@ fi
 if [[ ! "$ENSEMBLE_MEMBERS" =~ ^[0-9]+$ ]] || [[ "$ENSEMBLE_MEMBERS" -lt 2 ]]; then
     echo "--ensemble-members must be an integer of at least two." >&2; exit 2
 fi
+DETERMINISTIC_ENSEMBLE_ARGS=()
+if [[ "$DETERMINISTIC_ENSEMBLE" -eq 1 ]]; then
+    if [[ -z "$DETERMINISTIC_INPUT_NOISE_STD" ]] || [[ -z "$DETERMINISTIC_OUTPUT_NOISE_STD" ]]; then
+        echo "Deterministic ensemble inference requires both noise-std options." >&2
+        exit 2
+    fi
+    if [[ ! "$DETERMINISTIC_NOISE_SEED" =~ ^[0-9]+$ ]]; then
+        echo "--deterministic-noise-seed must be a nonnegative integer." >&2
+        exit 2
+    fi
+    DETERMINISTIC_ENSEMBLE_ARGS=(
+        --deterministic-ensemble
+        --deterministic-input-noise-std "$DETERMINISTIC_INPUT_NOISE_STD"
+        --deterministic-output-noise-std "$DETERMINISTIC_OUTPUT_NOISE_STD"
+        --deterministic-noise-seed "$DETERMINISTIC_NOISE_SEED"
+    )
+fi
 if [[ -z "$OUTPUT_DIR" ]]; then
     OUTPUT_DIR="$HOME/qg-runs/deterministic_failure_atlas_$(date '+%Y%m%d_%H%M%S')"
 fi
@@ -184,6 +225,10 @@ export XLA_PYTHON_CLIENT_PREALLOCATE=false
 echo "QG failure atlas"
 echo "Forecast lead: $LEAD_DAYS days; cases: $N_CASES; checkpoint: l$CHECKPOINT"
 echo "Stochastic ensemble members: $ENSEMBLE_MEMBERS"
+if [[ "$DETERMINISTIC_ENSEMBLE" -eq 1 ]]; then
+    echo "Deterministic ensemble members: $ENSEMBLE_MEMBERS"
+    echo "Deterministic noise: input=$DETERMINISTIC_INPUT_NOISE_STD, output=$DETERMINISTIC_OUTPUT_NOISE_STD, seed=$DETERMINISTIC_NOISE_SEED"
+fi
 echo "GPU(s): $GPU_IDS; output: $OUTPUT_DIR"
 echo "Models: ${SEEN_MODEL_IDS[*]} (plus no_closure)"
 echo "Started: $(date --iso-8601=seconds)"
@@ -195,7 +240,8 @@ if [[ "$SKIP_FORECASTS" -ne 1 ]]; then
         --data-dir "$DATA_DIR" "${MODEL_ARGS[@]}" \
         --output-dir "$OUTPUT_DIR" --lead-days "$LEAD_DAYS" \
         --n-cases "$N_CASES" --checkpoint "$CHECKPOINT" \
-        --ensemble-members "$ENSEMBLE_MEMBERS"
+        --ensemble-members "$ENSEMBLE_MEMBERS" \
+        "${DETERMINISTIC_ENSEMBLE_ARGS[@]}"
     FORECAST_SECONDS="$(($(date +%s) - STARTED))"
 else
     echo "Forecast generation skipped; existing manifest will be validated."

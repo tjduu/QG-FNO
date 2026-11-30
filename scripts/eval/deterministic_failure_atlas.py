@@ -45,6 +45,8 @@ KNOWN_MODEL_LABELS = {
     "stochastic_cnn": "Stochastic CNN",
     "stochastic_fno": "Stochastic FNO",
     "stochastic_fno_fp32": "Stochastic FNO FP32",
+    "deterministic_cnn_ensemble": "Deterministic CNN + inference noise",
+    "deterministic_fno_fp32_ensemble": "Deterministic FNO FP32 + inference noise",
 }
 KNOWN_MODEL_COLOURS = {
     "no_closure": "#777777",
@@ -58,6 +60,8 @@ KNOWN_MODEL_COLOURS = {
     "stochastic_cnn": "#2868B2",
     "stochastic_fno": "#6F4E9C",
     "stochastic_fno_fp32": "#D45087",
+    "deterministic_cnn_ensemble": "#E17C05",
+    "deterministic_fno_fp32_ensemble": "#008695",
 }
 MODEL_LABELS = {}
 MODEL_COLOURS = {}

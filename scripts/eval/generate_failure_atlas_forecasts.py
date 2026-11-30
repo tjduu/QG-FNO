@@ -39,7 +39,26 @@ def parse_args():
     parser.add_argument("--steps-per-day", type=int, default=12)
     parser.add_argument(
         "--ensemble-members", type=int, default=20,
-        help="Members generated for stochastic variants (default: 20).",
+        help="Members generated for ensemble variants (default: 20).",
+    )
+    parser.add_argument(
+        "--deterministic-ensemble", action="store_true",
+        help=(
+            "Generate the requested number of members for deterministic CNN/FNO "
+            "models using matched input and output perturbations."
+        ),
+    )
+    parser.add_argument(
+        "--deterministic-input-noise-std", type=float, default=0.0,
+        help="Input perturbation standard deviation in standardized PV units.",
+    )
+    parser.add_argument(
+        "--deterministic-output-noise-std", type=float, default=0.0,
+        help="Output perturbation standard deviation in standardized increment units.",
+    )
+    parser.add_argument(
+        "--deterministic-noise-seed", type=int, default=1,
+        help="Base seed for matched deterministic ensemble perturbations (default: 1).",
     )
     return parser.parse_args()
 
@@ -107,6 +126,42 @@ def validate_existing(path: Path, expected_shape, expected_dtype):
         return False
 
 
+def make_member_keys(
+    jax,
+    member_count,
+    *,
+    is_stochastic,
+    deterministic_ensemble,
+    deterministic_noise_seed,
+    case_index,
+):
+    """Return reproducible member keys while preserving stochastic inference.
+
+    Existing stochastic variants retain their original PRNGKey(1) sequence.
+    Noise-added deterministic variants fold the case index into a shared base
+    seed. Model identity is deliberately absent, so CNN and FNO models receive
+    the same perturbation stream for a given case, member, and forecast step.
+    """
+    if is_stochastic or not deterministic_ensemble:
+        base_key = jax.random.PRNGKey(1)
+    else:
+        base_key = jax.random.fold_in(
+            jax.random.PRNGKey(deterministic_noise_seed), case_index
+        )
+    return jax.random.split(base_key, member_count)
+
+
+def matched_deterministic_perturbations(
+    jax, key, input_shape, output_shape, dtype
+):
+    """Draw the paired input and output fields for one deterministic member."""
+    input_key, output_key = jax.random.split(key)
+    return (
+        jax.random.normal(input_key, input_shape, dtype=dtype),
+        jax.random.normal(output_key, output_shape, dtype=dtype),
+    )
+
+
 def main():
     args = parse_args()
     if (
@@ -116,6 +171,18 @@ def main():
         raise ValueError(
             "lead days, case count, and steps per day must be positive; "
             "ensemble members must be at least two"
+        )
+    noise_stds = (
+        args.deterministic_input_noise_std,
+        args.deterministic_output_noise_std,
+    )
+    if any(not np.isfinite(value) or value < 0.0 for value in noise_stds):
+        raise ValueError(
+            "Deterministic noise standard deviations must be finite and nonnegative"
+        )
+    if args.deterministic_ensemble and not any(value > 0.0 for value in noise_stds):
+        raise ValueError(
+            "--deterministic-ensemble requires a positive input or output noise standard deviation"
         )
 
     data_root = args.data_dir.resolve() / "nx1024"
@@ -190,10 +257,46 @@ def main():
     print(f"Cases: {args.n_cases}; independent IC stride: {lead_steps} steps")
     print(f"Checkpoint: l{args.checkpoint}")
 
+    deterministic_ensemble_models = {
+        name
+        for name, architecture, _variant, _workspace, is_stochastic in model_specs
+        if args.deterministic_ensemble
+        and architecture != "none"
+        and not is_stochastic
+    }
     member_counts = {
-        name: args.ensemble_members if is_stochastic else 1
+        name: (
+            args.ensemble_members
+            if is_stochastic or name in deterministic_ensemble_models
+            else 1
+        )
         for name, _architecture, _variant, _workspace, is_stochastic in model_specs
     }
+    paired_scaler_reference = None
+    paired_scaler_reference_model = None
+    for name in sorted(deterministic_ensemble_models):
+        model_dir = model_dirs[name]
+        with (model_dir / "Xscaler.pkl").open("rb") as file:
+            paired_Xscaler = pickle.load(file)
+        with (model_dir / "Mscaler.pkl").open("rb") as file:
+            paired_Mscaler = pickle.load(file)
+        scaler_values = {
+            "Xscaler.mean": np.asarray(paired_Xscaler.mean),
+            "Xscaler.std": np.asarray(paired_Xscaler.std),
+            "Mscaler.mean": np.asarray(paired_Mscaler.mean),
+            "Mscaler.std": np.asarray(paired_Mscaler.std),
+        }
+        if paired_scaler_reference is None:
+            paired_scaler_reference = scaler_values
+            paired_scaler_reference_model = name
+            continue
+        for label, values in scaler_values.items():
+            if not np.array_equal(values, paired_scaler_reference[label]):
+                raise RuntimeError(
+                    f"Matched deterministic noise requires identical scalers, "
+                    f"but {label} differs between "
+                    f"{paired_scaler_reference_model} and {name}"
+                )
     forecast_shapes = {
         name: (
             member_counts[name], n_times, 2,
@@ -203,6 +306,7 @@ def main():
     }
 
     for name, architecture, variant, _workspace, is_stochastic in model_specs:
+        use_deterministic_noise = name in deterministic_ensemble_models
         run_dir = forecast_root / name
         run_dir.mkdir(parents=True, exist_ok=True)
         expected_shape = forecast_shapes[name]
@@ -262,9 +366,22 @@ def main():
                 if is_stochastic:
                     eta = jax.random.normal(key, q.shape, dtype=REAL_DTYPE)
                     inputs = jnp.concatenate((inputs, eta), axis=0)
+                elif use_deterministic_noise:
+                    input_noise, output_noise = matched_deterministic_perturbations(
+                        jax, key, inputs.shape, inputs[None].shape, REAL_DTYPE
+                    )
+                    inputs = (
+                        inputs
+                        + args.deterministic_input_noise_std * input_noise
+                    )
                 outputs, updated_nontrain = apply_closure(
                     params, nontrain, inputs[None]
                 )
+                if use_deterministic_noise:
+                    outputs = (
+                        outputs
+                        + args.deterministic_output_noise_std * output_noise
+                    )
                 tendency = Mscaler.invert_standardisation(
                     outputs.astype(REAL_DTYPE)
                 )[0]
@@ -276,7 +393,7 @@ def main():
 
         integrate = coarse.generate_integration_fn(lead_steps, args.steps_per_day)
 
-        def forecast_one(qh):
+        def forecast_one(qh, case_index):
             zeros = jnp.zeros_like(qh)
 
             def compute_member(random_key):
@@ -296,8 +413,13 @@ def main():
                 trajectory = integrate(state)[0]
                 return jnp.concatenate((qh[None], trajectory))
 
-            keys = jax.random.split(
-                jax.random.PRNGKey(1), member_counts[name]
+            keys = make_member_keys(
+                jax,
+                member_counts[name],
+                is_stochastic=is_stochastic,
+                deterministic_ensemble=use_deterministic_noise,
+                deterministic_noise_seed=args.deterministic_noise_seed,
+                case_index=case_index,
             )
             return jax.vmap(compute_member)(keys)
 
@@ -311,6 +433,7 @@ def main():
             indices = missing[start:start + requested_devices]
             if requested_devices > 1:
                 batch = initial_qh[jnp.asarray(indices)]
+                case_indices = jnp.asarray(indices, dtype=jnp.int32)
                 valid_count = len(indices)
                 if valid_count < requested_devices:
                     batch = jnp.concatenate(
@@ -320,10 +443,23 @@ def main():
                         ),
                         axis=0,
                     )
-                forecasts = np.asarray(forecast_batch(batch), dtype=NP_COMPLEX_DTYPE)
+                    case_indices = jnp.concatenate(
+                        (
+                            case_indices,
+                            jnp.repeat(
+                                case_indices[-1:], requested_devices - valid_count
+                            ),
+                        )
+                    )
+                forecasts = np.asarray(
+                    forecast_batch(batch, case_indices), dtype=NP_COMPLEX_DTYPE
+                )
             else:
                 forecasts = np.asarray(
-                    forecast_batch(initial_qh[indices[0]])[None],
+                    forecast_batch(
+                        initial_qh[indices[0]],
+                        jnp.asarray(indices[0], dtype=jnp.int32),
+                    )[None],
                     dtype=NP_COMPLEX_DTYPE,
                 )
             for offset, case in enumerate(indices):
@@ -355,6 +491,16 @@ def main():
         "model_dirs": {name: str(path) for name, path in model_dirs.items()},
         "models": [item[0] for item in model_specs],
         "model_member_counts": member_counts,
+        "deterministic_ensemble_inference": {
+            "enabled": args.deterministic_ensemble,
+            "model_ids": sorted(deterministic_ensemble_models),
+            "members": args.ensemble_members,
+            "input_noise_std_standardized_pv": args.deterministic_input_noise_std,
+            "output_noise_std_standardized_increment": args.deterministic_output_noise_std,
+            "base_seed": args.deterministic_noise_seed,
+            "paired_across_deterministic_models": True,
+            "identical_scalers_verified": bool(deterministic_ensemble_models),
+        },
         "model_specs": [
             {
                 "id": name,
@@ -365,6 +511,15 @@ def main():
                     None if name == "no_closure" else str(model_dirs[name])
                 ),
                 "is_stochastic": is_stochastic,
+                "inference_mode": (
+                    "trained_stochastic_ensemble"
+                    if is_stochastic
+                    else (
+                        "noise_perturbed_deterministic_ensemble"
+                        if name in deterministic_ensemble_models
+                        else "deterministic_single"
+                    )
+                ),
                 "ensemble_members": member_counts[name],
             }
             for name, architecture, variant, workspace, is_stochastic in model_specs

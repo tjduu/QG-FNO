@@ -14,7 +14,12 @@ from scripts.eval.deterministic_failure_atlas import (
     MODEL_LABELS,
     configure_model_styles,
 )
-from scripts.eval.generate_failure_atlas_forecasts import parse_model_specs
+from scripts.eval.generate_failure_atlas_forecasts import (
+    make_member_keys,
+    matched_deterministic_perturbations,
+    parse_model_specs,
+    validate_existing,
+)
 
 
 def test_sustained_first_day_rejects_isolated_crossing():
@@ -107,3 +112,55 @@ def test_dynamic_model_styles_support_new_trials():
 def test_dynamic_model_styles_require_control_first():
     with pytest.raises(ValueError, match="first model"):
         configure_model_styles(["cnn", "no_closure"])
+
+
+def test_deterministic_ensemble_keys_are_paired_across_models_and_cases_differ():
+    jax = pytest.importorskip("jax")
+    common = dict(
+        member_count=20,
+        is_stochastic=False,
+        deterministic_ensemble=True,
+        deterministic_noise_seed=7,
+    )
+    cnn_keys = make_member_keys(jax, case_index=3, **common)
+    fno_keys = make_member_keys(jax, case_index=3, **common)
+    other_case_keys = make_member_keys(jax, case_index=4, **common)
+
+    np.testing.assert_array_equal(cnn_keys, fno_keys)
+    assert not np.array_equal(cnn_keys, other_case_keys)
+    assert len(np.unique(np.asarray(cnn_keys), axis=0)) == 20
+
+
+def test_stochastic_member_keys_preserve_original_sequence():
+    jax = pytest.importorskip("jax")
+    keys = make_member_keys(
+        jax,
+        4,
+        is_stochastic=True,
+        deterministic_ensemble=False,
+        deterministic_noise_seed=99,
+        case_index=12,
+    )
+    expected = jax.random.split(jax.random.PRNGKey(1), 4)
+    np.testing.assert_array_equal(keys, expected)
+
+
+def test_deterministic_input_and_output_noise_are_exactly_reproducible():
+    jax = pytest.importorskip("jax")
+    key = jax.random.PRNGKey(42)
+    cnn_noise = matched_deterministic_perturbations(
+        jax, key, (2, 8, 8), (1, 2, 8, 8), jax.numpy.float32
+    )
+    fno_noise = matched_deterministic_perturbations(
+        jax, key, (2, 8, 8), (1, 2, 8, 8), jax.numpy.float32
+    )
+    for cnn_values, fno_values in zip(cnn_noise, fno_noise):
+        np.testing.assert_array_equal(cnn_values, fno_values)
+
+
+def test_existing_forecast_validation_checks_shape_and_dtype(tmp_path):
+    path = tmp_path / "qh_0.npy"
+    np.save(path, np.zeros((20, 2, 2), dtype=np.complex64))
+    assert validate_existing(path, (20, 2, 2), np.dtype(np.complex64))
+    assert not validate_existing(path, (1, 2, 2), np.dtype(np.complex64))
+    assert not validate_existing(path, (20, 2, 2), np.dtype(np.complex128))
