@@ -132,9 +132,13 @@ bash workflows/run_generate_5_figures.sh \
 | Coarse QG without closure | Coarse QG with Standard FNO |
 | :---: | :---: |
 | ![Upper-layer PV forecast without closure](docs/media/coarse.gif) | ![Upper-layer PV forecast with Standard FNO closure](docs/media/coarse_fno.gif) |
+| ![Signed error: coarse QG forecast minus reference](docs/media/coarse_error.gif) | ![Signed error: Standard FNO forecast minus reference](docs/media/coarse_fno_error.gif) |
 
-Daily upper-layer potential vorticity (PV) anomalies on the same $64\times64$
-grid, from the same initial condition and with a fixed shared colour scale.
+The top row shows daily upper-layer potential vorticity (PV) anomalies.
+The bottom row shows forecast minus reference on the same $64\times64$ grid.
+All four animations start from the same initial state. Each row shares a
+fixed colour scale across the two models. In the error row, red means the
+forecast PV exceeds the reference and blue means it falls below.
 The FNO is deterministic ($m=16$, $W=12$), using the checkpoint trained
 on 30-day rollouts. This is a selected example (case 1, zero-based).
 The no-closure forecast met the upper-layer high-band weather-break criterion
@@ -153,19 +157,9 @@ bash workflows/run_generate_readme_gifs.sh \
 
 The forecast directory must include `forecast_manifest.json` and the raw
 `forecasts/no_closure` and `forecasts/standard_fno` arrays. The script writes
-the following files to `docs/media/`.
-
-| GIF | Upper-layer PV field |
-| --- | --- |
-| `coarse.gif` | Coarse QG forecast |
-| `coarse_fno.gif` | Coarse QG forecast with Standard FNO |
-| `coarse_error.gif` | Coarse QG minus reference |
-| `coarse_fno_error.gif` | Coarse QG with Standard FNO minus reference |
-
-The two error animations use the same zero-centred colour scale. Red means
-the forecast PV exceeds the reference and blue means it falls below. Omit
-`--data-dir` to regenerate only the two forecast GIFs. Use `--case` and
-`--output-dir` to save a different example separately.
+the four animations to `docs/media/`. Omit `--data-dir` to regenerate only the
+two forecast GIFs. Use `--case` and `--output-dir` to save a different
+example separately.
 
 ## Precision defaults
 
