@@ -45,16 +45,15 @@ def parse_args():
         "--deterministic-ensemble", action="store_true",
         help=(
             "Generate the requested number of members for deterministic CNN/FNO "
-            "models using matched input and output perturbations."
+            "models using matched Gaussian PV-input perturbations."
         ),
     )
     parser.add_argument(
-        "--deterministic-input-noise-std", type=float, default=0.0,
-        help="Input perturbation standard deviation in standardized PV units.",
-    )
-    parser.add_argument(
-        "--deterministic-output-noise-std", type=float, default=0.0,
-        help="Output perturbation standard deviation in standardized increment units.",
+        "--deterministic-input-noise-std", type=float, default=1.0,
+        help=(
+            "Gaussian input perturbation standard deviation in standardized PV "
+            "units (default: 1.0)."
+        ),
     )
     parser.add_argument(
         "--deterministic-noise-seed", type=int, default=1,
@@ -138,28 +137,20 @@ def make_member_keys(
     """Return reproducible member keys while preserving stochastic inference.
 
     Existing stochastic variants retain their original PRNGKey(1) sequence.
-    Noise-added deterministic variants fold the case index into a shared base
-    seed. Model identity is deliberately absent, so CNN and FNO models receive
-    the same perturbation stream for a given case, member, and forecast step.
+    Model identity and case identity are deliberately absent, so the default
+    seed gives deterministic CNN/FNO models the same member-wise perturbation
+    stream as the existing stochastic inference path at every forecast step.
     """
     if is_stochastic or not deterministic_ensemble:
         base_key = jax.random.PRNGKey(1)
     else:
-        base_key = jax.random.fold_in(
-            jax.random.PRNGKey(deterministic_noise_seed), case_index
-        )
+        base_key = jax.random.PRNGKey(deterministic_noise_seed)
     return jax.random.split(base_key, member_count)
 
 
-def matched_deterministic_perturbations(
-    jax, key, input_shape, output_shape, dtype
-):
-    """Draw the paired input and output fields for one deterministic member."""
-    input_key, output_key = jax.random.split(key)
-    return (
-        jax.random.normal(input_key, input_shape, dtype=dtype),
-        jax.random.normal(output_key, output_shape, dtype=dtype),
-    )
+def matched_deterministic_input_noise(jax, key, input_shape, dtype):
+    """Draw one standard-normal PV-input field for a deterministic member."""
+    return jax.random.normal(key, input_shape, dtype=dtype)
 
 
 def main():
@@ -172,17 +163,14 @@ def main():
             "lead days, case count, and steps per day must be positive; "
             "ensemble members must be at least two"
         )
-    noise_stds = (
-        args.deterministic_input_noise_std,
-        args.deterministic_output_noise_std,
-    )
-    if any(not np.isfinite(value) or value < 0.0 for value in noise_stds):
+    noise_std = args.deterministic_input_noise_std
+    if not np.isfinite(noise_std) or noise_std < 0.0:
         raise ValueError(
-            "Deterministic noise standard deviations must be finite and nonnegative"
+            "Deterministic input-noise standard deviation must be finite and nonnegative"
         )
-    if args.deterministic_ensemble and not any(value > 0.0 for value in noise_stds):
+    if args.deterministic_ensemble and noise_std <= 0.0:
         raise ValueError(
-            "--deterministic-ensemble requires a positive input or output noise standard deviation"
+            "--deterministic-ensemble requires a positive input-noise standard deviation"
         )
 
     data_root = args.data_dir.resolve() / "nx1024"
@@ -367,8 +355,8 @@ def main():
                     eta = jax.random.normal(key, q.shape, dtype=REAL_DTYPE)
                     inputs = jnp.concatenate((inputs, eta), axis=0)
                 elif use_deterministic_noise:
-                    input_noise, output_noise = matched_deterministic_perturbations(
-                        jax, key, inputs.shape, inputs[None].shape, REAL_DTYPE
+                    input_noise = matched_deterministic_input_noise(
+                        jax, key, inputs.shape, REAL_DTYPE
                     )
                     inputs = (
                         inputs
@@ -377,11 +365,6 @@ def main():
                 outputs, updated_nontrain = apply_closure(
                     params, nontrain, inputs[None]
                 )
-                if use_deterministic_noise:
-                    outputs = (
-                        outputs
-                        + args.deterministic_output_noise_std * output_noise
-                    )
                 tendency = Mscaler.invert_standardisation(
                     outputs.astype(REAL_DTYPE)
                 )[0]
@@ -496,7 +479,8 @@ def main():
             "model_ids": sorted(deterministic_ensemble_models),
             "members": args.ensemble_members,
             "input_noise_std_standardized_pv": args.deterministic_input_noise_std,
-            "output_noise_std_standardized_increment": args.deterministic_output_noise_std,
+            "output_noise_added": False,
+            "noise_distribution": "normal(0, 1) scaled by input_noise_std",
             "base_seed": args.deterministic_noise_seed,
             "paired_across_deterministic_models": True,
             "identical_scalers_verified": bool(deterministic_ensemble_models),

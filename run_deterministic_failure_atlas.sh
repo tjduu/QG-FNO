@@ -16,8 +16,7 @@ CHECKPOINT=360
 SKIP_FORECASTS=0
 ENSEMBLE_MEMBERS="${QG_ATLAS_ENSEMBLE_MEMBERS:-20}"
 DETERMINISTIC_ENSEMBLE=0
-DETERMINISTIC_INPUT_NOISE_STD="${QG_DETERMINISTIC_INPUT_NOISE_STD:-}"
-DETERMINISTIC_OUTPUT_NOISE_STD="${QG_DETERMINISTIC_OUTPUT_NOISE_STD:-}"
+DETERMINISTIC_INPUT_NOISE_STD="${QG_DETERMINISTIC_INPUT_NOISE_STD:-1.0}"
 DETERMINISTIC_NOISE_SEED="${QG_DETERMINISTIC_NOISE_SEED:-1}"
 MODEL_ARGS=()
 
@@ -44,12 +43,11 @@ Options:
   --checkpoint N       Frozen training checkpoint (default: 360)
   --ensemble-members N Members for ensemble variants (default: 20)
   --deterministic-ensemble
-                       Generate the same number of noise-perturbed members for
-                       deterministic CNN/FNO models
+                       Generate the same number of input-noise-perturbed members
+                       for deterministic CNN/FNO models
   --deterministic-input-noise-std X
-                       Input noise in standardized PV units
-  --deterministic-output-noise-std X
-                       Output noise in standardized closure-increment units
+                       Gaussian input-noise standard deviation in standardized
+                       PV units (default: 1.0, matching the stochastic noise law)
   --deterministic-noise-seed N
                        Shared deterministic ensemble seed (default: 1)
   --skip-forecasts     Score already completed forecasts in output directory
@@ -108,10 +106,6 @@ while [[ $# -gt 0 ]]; do
             DETERMINISTIC_INPUT_NOISE_STD="$2"; shift 2 ;;
         --deterministic-input-noise-std=*)
             DETERMINISTIC_INPUT_NOISE_STD="${1#*=}"; shift ;;
-        --deterministic-output-noise-std)
-            DETERMINISTIC_OUTPUT_NOISE_STD="$2"; shift 2 ;;
-        --deterministic-output-noise-std=*)
-            DETERMINISTIC_OUTPUT_NOISE_STD="${1#*=}"; shift ;;
         --deterministic-noise-seed) DETERMINISTIC_NOISE_SEED="$2"; shift 2 ;;
         --deterministic-noise-seed=*) DETERMINISTIC_NOISE_SEED="${1#*=}"; shift ;;
         --skip-forecasts) SKIP_FORECASTS=1; shift ;;
@@ -183,8 +177,8 @@ if [[ ! "$ENSEMBLE_MEMBERS" =~ ^[0-9]+$ ]] || [[ "$ENSEMBLE_MEMBERS" -lt 2 ]]; t
 fi
 DETERMINISTIC_ENSEMBLE_ARGS=()
 if [[ "$DETERMINISTIC_ENSEMBLE" -eq 1 ]]; then
-    if [[ -z "$DETERMINISTIC_INPUT_NOISE_STD" ]] || [[ -z "$DETERMINISTIC_OUTPUT_NOISE_STD" ]]; then
-        echo "Deterministic ensemble inference requires both noise-std options." >&2
+    if [[ -z "$DETERMINISTIC_INPUT_NOISE_STD" ]]; then
+        echo "Deterministic ensemble inference requires an input noise standard deviation." >&2
         exit 2
     fi
     if [[ ! "$DETERMINISTIC_NOISE_SEED" =~ ^[0-9]+$ ]]; then
@@ -194,7 +188,6 @@ if [[ "$DETERMINISTIC_ENSEMBLE" -eq 1 ]]; then
     DETERMINISTIC_ENSEMBLE_ARGS=(
         --deterministic-ensemble
         --deterministic-input-noise-std "$DETERMINISTIC_INPUT_NOISE_STD"
-        --deterministic-output-noise-std "$DETERMINISTIC_OUTPUT_NOISE_STD"
         --deterministic-noise-seed "$DETERMINISTIC_NOISE_SEED"
     )
 fi
